@@ -76,6 +76,14 @@ test('страница поднимается, настройки открыва
     beforeParse(window) {
       window.localStorage.setItem('savedGroup', GROUP);
       window.localStorage.setItem('savedSubgroup', '0');
+      // Испорченная старая раскладка: карточка записана в мобильную зону,
+      // на десктопе она скрыта — restore должен вернуть её в сайдбар.
+      window.localStorage.setItem('widgetLayout', JSON.stringify({
+        desktopRightWidgetsZone: [],
+        rightWidgetsZone: ['widgetGlobalCard'],
+        underCalendarWidgetsZone: [],
+        mainColumnSections: [],
+      }));
       // jsdom не умеет fetch/AbortSignal в паре с node-fetch: мост без signal.
       // После закрытия окна ответы не должны трогать DOM — иначе node:test
       // ругается на асинхронную активность после теста.
@@ -99,6 +107,8 @@ test('страница поднимается, настройки открыва
     'восстановления группы из localStorage');
 
   assert.equal(w.document.getElementById('groupSelect').value, GROUP);
+  assert.equal(w.document.getElementById('widgetGlobalCard').parentElement.id, 'desktopRightWidgetsZone',
+    'карточка из мобильной зоны возвращена в сайдбар на десктопе');
 
   // Баг 1: настройки не открывались из-за ReferenceError при инициализации.
   w.eval('openSettingsModal()');
@@ -383,6 +393,216 @@ test('после перезапуска всегда открывается ра
   assert.deepEqual(refs, [], `на странице были ReferenceError: ${refs.join('; ')}`);
 
   w.__closed = true;
+  w.eval('for (let i = 1; i < 20000; i++) { clearTimeout(i); clearInterval(i); }');
+  await sleep(200);
+});
+
+test('телефон: свайпы вкладок, сегодняшний день и виджеты только во вкладке «Виджеты»', async (t) => {
+  const port = 5101;
+  const base = `http://127.0.0.1:${port}`;
+  const server = spawn(process.execPath, [path.join(HERE, 'stub-server.mjs')], {
+    env: { ...process.env, EZH_TEST_PORT: String(port) },
+    stdio: 'ignore',
+  });
+  t.after(() => server.kill());
+  await until(async () => {
+    try {
+      return (await fetch(`${base}/api/health`)).ok;
+    } catch (e) {
+      return false;
+    }
+  }, 'запуска сервера', 60000);
+
+  const errors = [];
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on('jsdomError', (e) => errors.push(String((e && e.message) || e)));
+  virtualConsole.on('error', (...args) => errors.push(args.map(String).join(' ')));
+
+  const dom = await JSDOM.fromURL(`${base}/`, {
+    runScripts: 'dangerously',
+    resources: 'usable',
+    pretendToBeVisual: true,
+    virtualConsole,
+    beforeParse(window) {
+      Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+      window.localStorage.setItem('savedGroup', GROUP);
+      window.localStorage.setItem('savedSubgroup', '0');
+      window.localStorage.setItem('theme', 'dark');
+      window.localStorage.setItem('showTeacher', 'false');
+      // Старая раскладка: виджеты лежали в зонах «под календарём» и у друзей.
+      window.localStorage.setItem('widgetLayout', JSON.stringify({
+        desktopRightWidgetsZone: [],
+        rightWidgetsZone: [],
+        underCalendarWidgetsZone: ['widgetMiniCalCard', 'widgetPacingCard'],
+        mainColumnSections: ['widgetGlobalCard'],
+      }));
+      window.__closed = false;
+      window.fetch = (input, init = {}) => {
+        if (window.__closed) return new Promise(() => {});
+        const url = typeof input === 'string' && input.startsWith('/') ? base + input
+          : (input && input.url ? input.url : String(input));
+        const options = { ...init };
+        delete options.signal;
+        return fetch(url, options);
+      };
+    },
+  });
+  const w = dom.window;
+  t.after(() => w.close());
+
+  await until(() => w.document.querySelectorAll('#calendar .day-col').length === 7, 'рендера 7 дней');
+
+  // Виджеты собраны в единственную зону вкладки «Виджеты», зона под
+  // календарём пуста и скрыта — иначе виджеты видны в «Дне»/«Людях».
+  const cards = [...w.document.querySelectorAll('.widget-card')];
+  assert.ok(cards.length > 0, 'карточки виджетов есть');
+  assert.ok(cards.every((c) => c.parentElement.id === 'desktopRightWidgetsZone'),
+    'все виджеты лежат в видимой зоне вкладки «Виджеты»');
+  assert.ok(w.document.getElementById('desktopRightWidgetsZone').closest('.sidebar-column'),
+    'зона виджетов — та же колонка, которую показывает вкладка «Виджеты»');
+  assert.equal(w.document.getElementById('rightWidgetsZone').children.length, 0,
+    'невидимая зона виджетов пуста');
+  assert.equal(w.document.getElementById('underCalendarWidgetsZone').children.length, 0,
+    'зона виджетов под календарём пуста');
+  assert.equal(w.document.getElementById('friendsSection').parentElement.id, 'mainColumnSections',
+    'раздел друзей остался на вкладке «Люди»');
+  assert.equal(w.document.getElementById('teachersSection').parentElement.id, 'mainColumnSections',
+    'раздел преподавателей остался на вкладке «Люди»');
+
+  const cssText = await (await fetch(`${base}/static/css/mobile.css`)).text();
+  assert.match(cssText, /#underCalendarWidgetsZone\s*\{\s*display:\s*none\s*!important/,
+    'зона под календарём скрыта на телефоне');
+  assert.match(cssText, /\.day-col\.day-today[^{]*\{[^}]*var\(--accent\)/,
+    'сегодняшний день выделяется как у друзей');
+  assert.match(cssText, /#calendar \.schedule-item \.text-muted\.small\s*\{\s*font-size:\s*1rem/,
+    'шрифт преподавателя/аудитории увеличен');
+
+  // Сегодняшний день в календаре действительно размечен.
+  assert.ok(w.document.querySelector('#calendar .day-col.day-today'),
+    'колонка сегодняшнего дня помечена классом day-today');
+
+  // Закрытие виджета НЕ сбрасывает тему и остальные настройки.
+  const layoutBefore = w.localStorage.getItem('widgetLayout');
+  const closeBtn = w.document.querySelector('#widgetGlobalCard .widget-close-btn');
+  assert.ok(closeBtn, 'у виджета есть крестик');
+  closeBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(w.localStorage.getItem('theme'), 'dark', 'тема не сбросилась при закрытии виджета');
+  assert.equal(w.localStorage.getItem('showTeacher'), 'false', 'настройки не сбросились');
+  assert.equal(w.localStorage.getItem('showWidgetGlobal'), 'false', 'флаг виджета сохранён');
+  assert.equal(w.document.getElementById('widgetGlobalCard').style.display, 'none', 'виджет скрыт');
+  assert.equal(w.localStorage.getItem('widgetLayout'), layoutBefore,
+    'мобильное закрытие виджета не перезаписало desktop-раскладку');
+
+  // Свайп по нижней панели переключает вкладки подряд (реальные touch-события).
+  const nav = w.document.getElementById('mobileBottomNav');
+  function fireSwipe(fromX, toX) {
+    const start = new w.Event('touchstart', { bubbles: true });
+    Object.defineProperty(start, 'touches', { value: [{ clientX: fromX, clientY: 10 }] });
+    nav.dispatchEvent(start);
+    const end = new w.Event('touchend', { bubbles: true });
+    Object.defineProperty(end, 'changedTouches', { value: [{ clientX: toX, clientY: 10 }] });
+    nav.dispatchEvent(end);
+  }
+  w.eval("switchMobileTab('schedule')");
+  fireSwipe(350, 200);
+  assert.equal(w.document.body.getAttribute('data-mobile-tab'), 'day', 'свайп по панели влево → «День»');
+  fireSwipe(200, 350);
+  assert.equal(w.document.body.getAttribute('data-mobile-tab'), 'schedule', 'свайп по панели вправо → назад');
+  w.eval('window.swipeTabs(1)');
+  assert.equal(w.document.body.getAttribute('data-mobile-tab'), 'day', 'свайп влево → «День»');
+  w.eval('window.swipeTabs(1)');
+  assert.equal(w.document.body.getAttribute('data-mobile-tab'), 'people', 'свайп влево → «Люди»');
+  w.eval('window.swipeTabs(-1)');
+  assert.equal(w.document.body.getAttribute('data-mobile-tab'), 'day', 'свайп вправо → назад');
+
+  // Повторное нажатие «Расписание» возвращает к текущей неделе.
+  w.eval("switchMobileTab('schedule')");
+  w.eval('changeWeek(1)');
+  const shifted = w.eval('currentBaseDate.getTime()');
+  w.eval("switchMobileTab('schedule')");
+  assert.notEqual(w.eval('currentBaseDate.getTime()'), shifted,
+    'повторный клик по «Расписанию» вернул к сегодняшней неделе');
+
+  const refs = errors.filter((e) => e.includes('ReferenceError'));
+  assert.deepEqual(refs, [], `на странице были ReferenceError: ${refs.join('; ')}`);
+
+  w.__closed = true;
+  w.eval('for (let i = 1; i < 20000; i++) { clearTimeout(i); clearInterval(i); }');
+  await sleep(200);
+});
+
+test('Про-режим: плашка «Войдите в Про-режим» скрывается и «Предложения» работают', async (t) => {
+  const port = 5102;
+  const base = `http://127.0.0.1:${port}`;
+  const server = spawn(process.execPath, [path.join(HERE, 'stub-server.mjs')], {
+    env: { ...process.env, EZH_TEST_PORT: String(port), EZH_STUB_PRO: '1' },
+    stdio: 'ignore',
+  });
+  t.after(() => server.kill());
+  await until(async () => {
+    try {
+      return (await fetch(`${base}/api/health`)).ok;
+    } catch (e) {
+      return false;
+    }
+  }, 'запуска сервера', 60000);
+
+  const virtualConsole = new VirtualConsole();
+  const dom = await JSDOM.fromURL(`${base}/`, {
+    runScripts: 'dangerously',
+    resources: 'usable',
+    pretendToBeVisual: true,
+    virtualConsole,
+    beforeParse(window) {
+      Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+      window.localStorage.setItem('savedGroup', GROUP);
+      window.localStorage.setItem('savedSubgroup', '0');
+      window.fetch = (input, init = {}) => {
+        const url = typeof input === 'string' && input.startsWith('/') ? base + input
+          : (input && input.url ? input.url : String(input));
+        const options = { ...init };
+        delete options.signal;
+        return fetch(url, options);
+      };
+    },
+  });
+  const w = dom.window;
+  t.after(() => w.close());
+
+  await until(() => w.eval('window.isProActive === true'), 'входа в Про-режим');
+  await until(() => (w.document.getElementById('suggestionsContent').textContent || '').includes('Тест по лекциям'),
+    'заполнения виджета «Предложения»');
+
+  // В настройках больше нет плашки «Войдите в Про-режим…».
+  w.eval('openSettingsModal()');
+  await until(() => w.document.getElementById('proWidgetsLockedMsg'),
+    'плашки Про-режима');
+  assert.equal(w.document.getElementById('proWidgetsLockedMsg').style.display, 'none',
+    'после входа плашка не показывается');
+
+  // Крестик Про-виджета тоже должен скрывать карточку и записывать флаг.
+  const proClose = w.document.querySelector('#widgetLabsProCard .widget-close-btn');
+  assert.ok(proClose, 'у Про-виджета есть крестик');
+  proClose.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(w.localStorage.getItem('showWidgetLabsPro'), 'false',
+    'крестик Про-виджета записал флаг');
+  assert.equal(w.document.getElementById('widgetLabsProCard').style.display, 'none',
+    'крестик Про-виджета скрыл карточку');
+
+  const suggestions = w.document.getElementById('suggestionsContent');
+  assert.ok(!suggestions.textContent.includes('не подключён'), 'виджет предложений подключён');
+  assert.match(suggestions.textContent, /Тест по лекциям/, 'ближайшее по дедлайну задание показано');
+  assert.ok(!suggestions.textContent.includes('Лабораторная 3'),
+    'работа «На проверке» не считается незакрытой');
+  assert.equal((w.document.getElementById('suggestionsCounter').textContent || '').trim(), '1 / 2',
+    'счётчик предложений заполнен');
+  assert.equal(w.document.getElementById('suggestionsNavRow').style.display, 'flex',
+    'кнопки листания показаны');
+
+  w.eval('suggestionsNext()');
+  assert.equal(w.document.getElementById('suggestionsContent').textContent.includes('Лабораторная 1'), true,
+    'кнопка листает предложения');
+
   w.eval('for (let i = 1; i < 20000; i++) { clearTimeout(i); clearInterval(i); }');
   await sleep(200);
 });

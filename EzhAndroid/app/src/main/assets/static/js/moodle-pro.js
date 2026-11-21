@@ -71,6 +71,7 @@ window.isProActive = false;
         if (l1) l1.checked = showWidgetLabsPro;
         if (l2) l2.checked = showWidgetMoodleAvg;
         if (l3) l3.checked = showWidgetMoodleSubj;
+        if (typeof applyWidgetVisibility === 'function') applyWidgetVisibility();
     };
 })();
 
@@ -196,7 +197,8 @@ function setProMode(isActive) {
     }
 
     if (typeof applyWidgetVisibility === 'function') applyWidgetVisibility();
-    if (typeof renderCharts === 'function') renderCharts();
+    // Графики — только оформление: их сбой не должен ломать вход в Про-режим.
+    try { if (typeof renderCharts === 'function') renderCharts(); } catch (e) { console.warn('[moodle] charts', e); }
 }
 
 // ============================================================
@@ -333,7 +335,8 @@ async function loadMoodleStats(force = false, isBackground = false) {
         if (typeof applyWidgetVisibility === 'function') applyWidgetVisibility();
 
         renderMoodleStats();
-        renderProWidgets();
+        try { renderProWidgets(); } catch (e) { console.warn('[moodle] pro widgets', e); }
+        renderSuggestions();
 
         const ageSpan = document.getElementById('moodleDataAge');
         if (ageSpan) ageSpan.textContent = formatAge(moodleStatsTimestamp);
@@ -360,6 +363,97 @@ async function loadMoodleStats(force = false, isBackground = false) {
         }
     }
 }
+
+// ============================================================
+//  ВИДЖЕТ «ПРЕДЛОЖЕНИЯ»
+// ------------------------------------------------------------
+//  Показывает незакрытые задания Moodle, ближайшие по дедлайну.
+//  Работает только в Про-режиме; без него — приглашение войти.
+// ============================================================
+
+let _suggestionsIndex = 0;
+
+function _suggestionItems() {
+    if (!window.isProActive || !moodleStats || moodleStats.length === 0) return [];
+    const onlyOwn = !!(document.getElementById('suggestOnlyOwnGroups') || {}).checked;
+    const items = [];
+
+    moodleStats.forEach(course => {
+        if (onlyOwn && !isCourseInCurrentSchedule(course.name, course.id)) return;
+        const courseName = String(course.name || '').split('(')[0].trim();
+        (course.assignments || []).forEach(a => {
+            if (a.status === 'Сдано' || a.status === 'На проверке' || a.status === 'Черновик') return;
+            items.push({
+                course: courseName,
+                title: a.name || 'Без названия',
+                type: a.type === 'quiz' ? 'Тест' : 'Задание',
+                status: a.status || '—',
+                due: a.due || '',
+                dueIso: a.due_iso || '',
+            });
+        });
+    });
+
+    items.sort((x, y) => {
+        if (x.dueIso !== y.dueIso) {
+            if (!x.dueIso) return 1;
+            if (!y.dueIso) return -1;
+            return x.dueIso < y.dueIso ? -1 : 1;
+        }
+        return (x.course + x.title).localeCompare(y.course + y.title);
+    });
+    return items;
+}
+
+function renderSuggestions() {
+    const el = document.getElementById('suggestionsContent');
+    if (!el) return;
+    const nav = document.getElementById('suggestionsNavRow');
+    const counter = document.getElementById('suggestionsCounter');
+
+    if (!window.isProActive) {
+        el.innerHTML = '<div class="text-muted small text-center py-2">Войдите в Про-режим, чтобы получать предложения.</div>';
+        if (nav) nav.style.display = 'none';
+        return;
+    }
+
+    const items = _suggestionItems();
+    if (items.length === 0) {
+        el.innerHTML = '<div class="text-muted small text-center py-2">Всё сдано — предложений нет 🎉</div>';
+        if (nav) nav.style.display = 'none';
+        return;
+    }
+
+    if (_suggestionsIndex >= items.length) _suggestionsIndex = 0;
+    const item = items[_suggestionsIndex];
+    el.innerHTML =
+        '<div class="fw-semibold mb-1">' + escapeHtml(item.course) + '</div>' +
+        '<div class="small mb-1"><span class="badge bg-secondary me-1">' + escapeHtml(item.type) + '</span>' +
+        escapeHtml(item.title) + '</div>' +
+        '<div class="small text-muted">' + escapeHtml(item.status) +
+        (item.due ? ' • до ' + escapeHtml(item.due) : '') + '</div>';
+
+    if (nav) nav.style.display = items.length > 1 ? 'flex' : 'none';
+    if (counter) counter.textContent = (_suggestionsIndex + 1) + ' / ' + items.length;
+}
+
+function suggestionsPrev() {
+    const items = _suggestionItems();
+    if (items.length === 0) return;
+    _suggestionsIndex = (_suggestionsIndex - 1 + items.length) % items.length;
+    renderSuggestions();
+}
+
+function suggestionsNext() {
+    const items = _suggestionItems();
+    if (items.length === 0) return;
+    _suggestionsIndex = (_suggestionsIndex + 1) % items.length;
+    renderSuggestions();
+}
+
+window.renderSuggestions = renderSuggestions;
+window.suggestionsPrev = suggestionsPrev;
+window.suggestionsNext = suggestionsNext;
 
 function isCourseInCurrentSchedule(courseName, courseId) {
     if (moodleSemesterConfig[courseId]) {

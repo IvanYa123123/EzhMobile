@@ -87,4 +87,15 @@
     body[data-mobile-tab="settings"] #mainColumnSections { display: none !important; }
     body[data-mobile-tab="settings"] .sidebar-column { display: none !important; }
     body[data-mobile-tab="settings"] #settingsTabContainer { display: block !important; }
+
+    /* Виджеты живут только во вкладке «Виджеты»: зона под календарём
+       на телефоне не показывается ни на одной вкладке. */
+    #underCalendarWidgetsZone { display: none !important; }
+
+    /* Сегодняшний день в «Расписании» выделяется так же, как у друзей. */
+    body[data-mobile-tab="schedule"] .day-col.day-today { background: var(--accent-soft) !important; border: 2px solid var(--accent) !important; }
+    body[data-mobile-tab="schedule"] .day-col.day-today .day-header { color: var(--accent-hover) !important; border-bottom-color: var(--accent-border) !important; }
+
+    /* Преподаватель и аудитория в карточке пары — на один размер крупнее. */
+    #calendar .schedule-item .text-muted.small { font-size: 1rem; line-height: 1.35; }
 }

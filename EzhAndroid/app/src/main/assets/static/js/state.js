@@ -692,6 +692,17 @@ function _destroyGhost() {
 // ============================================================
 
 function _zoneUnderPoint(x, y) {
+    // На телефоне виджеты живут только во вкладке «Виджеты». Карточки
+    // перетаскиваются внутри неё, а разделы «Друзья»/«Преподаватели»
+    // остаются в mainColumnSections, иначе пропадут с вкладки «Люди».
+    if (window.innerWidth < 992) {
+        const dragged = _dragState && _dragState.card;
+        if (dragged && !dragged.classList.contains('widget-card')) {
+            return document.getElementById('mainColumnSections');
+        }
+        return document.getElementById('desktopRightWidgetsZone');
+    }
+
     const el = document.elementFromPoint(x, y);
     if (el) {
         const zone = el.closest('#rightWidgetsZone, #desktopRightWidgetsZone, #underCalendarWidgetsZone, #mainColumnSections');
@@ -986,6 +997,9 @@ function _refreshAfterMove(card) {
 }
 
 function _saveLayout() {
+    // На телефоне раскладка не сохраняется: мобильная зона одна, и её
+    // запись перезаписала бы desktop-раскладку пустой правой колонкой.
+    if (window.innerWidth < 992) return;
     const layout = {};
     _widgetZoneIds.forEach(id => {
         const zone = document.getElementById(id);
@@ -1005,8 +1019,29 @@ function _restoreLayout() {
     const allCards = {};
     document.querySelectorAll(_widgetZoneSelector()).forEach(c => { allCards[c.id] = c; });
 
+    // На телефоне все виджеты собираются в единственную зону вкладки
+    // «Виджеты» — иначе виджеты, сохранённые в underCalendarWidgetsZone или
+    // mainColumnSections, видны в «Расписании», «Дне» и «Людях».
+    // Разделы «Друзья»/«Преподаватели» не трогаем: они живут в mainColumnSections.
+    if (window.innerWidth < 992) {
+        // Видимая зона вкладки «Виджеты» — sidebar-column/desktopRightWidgetsZone;
+        // #rightWidgetsZone лежит в панели с inline display:none и никогда не показывается.
+        const mobileZone = document.getElementById('desktopRightWidgetsZone');
+        if (mobileZone) {
+            document.querySelectorAll('.widget-card').forEach(card => mobileZone.appendChild(card));
+            return;
+        }
+    }
+
     _widgetZoneIds.forEach(zoneId => {
-        const zone = document.getElementById(zoneId);
+        // rightWidgetsZone и underCalendarWidgetsZone существуют только для
+        // мобильных сценариев и на десктопе скрыты; если в сохранённой
+        // раскладке карточка оказалась там, возвращаем её в сайдбар,
+        // иначе она пропадёт с экрана.
+        const targetId = (zoneId === 'rightWidgetsZone' || zoneId === 'underCalendarWidgetsZone')
+            ? 'desktopRightWidgetsZone'
+            : zoneId;
+        const zone = document.getElementById(targetId);
         if (!zone) return;
         const ids = Array.isArray(layout[zoneId]) ? layout[zoneId] : [];
         ids.forEach(id => {

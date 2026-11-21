@@ -131,6 +131,8 @@ function toggleSettingsSection(name) {
 }
 
 function restoreSettingsSections() {
+    if (typeof applyWidgetVisibility === 'function') applyWidgetVisibility();
+
     const state = loadSettingsSections();
     SETTINGS_SECTIONS_NAMES.forEach(name => {
         const body  = document.getElementById('settings-section-' + name);
@@ -521,10 +523,27 @@ function hideWidget(cardId, toggleId) {
     if (card) card.style.display = 'none';
 
     const toggle = document.getElementById(toggleId);
-    if (toggle) {
-        toggle.checked = false;
-        // onchange в разметке ведёт на saveSettingsFromUI() — он
-        // запишет флаг в localStorage и применит видимость.
-        toggle.dispatchEvent(new Event('change', { bubbles: true }));
-    }
+    if (toggle) toggle.checked = false;
+
+    // Меняем ТОЛЬКО флаг этого виджета: раньше здесь вызывался
+    // saveSettingsFromUI(), который читал всю форму и при незаполненных
+    // чекбоксах сбрасывал настройки и тему.
+    const flag = String(toggleId || '').replace(/^settingsToggle/, '');
+    const setters = {
+        WidgetMiniCal: v => { showWidgetMiniCal = v; localStorage.setItem('showWidgetMiniCal', v); },
+        WidgetGlobal: v => { showWidgetGlobal = v; localStorage.setItem('showWidgetGlobal', v); },
+        WidgetLabs: v => { showWidgetLabs = v; localStorage.setItem('showWidgetLabs', v); },
+        WidgetPacing: v => { showWidgetPacing = v; localStorage.setItem('showWidgetPacing', v); },
+        WidgetSuggestions: v => { showWidgetSuggestions = v; localStorage.setItem('showWidgetSuggestions', v); },
+        WidgetNotes1: v => { showWidgetNotes1 = v; localStorage.setItem('showWidgetNotes1', v); },
+        WidgetNotes2: v => { showWidgetNotes2 = v; localStorage.setItem('showWidgetNotes2', v); },
+        WidgetNotes3: v => { showWidgetNotes3 = v; localStorage.setItem('showWidgetNotes3', v); },
+        WidgetLabsPro: v => { showWidgetLabsPro = v; localStorage.setItem('showWidgetLabsPro', v); },
+        WidgetMoodleAvg: v => { showWidgetMoodleAvg = v; localStorage.setItem('showWidgetMoodleAvg', v); },
+        WidgetMoodleSubj: v => { showWidgetMoodleSubj = v; localStorage.setItem('showWidgetMoodleSubj', v); },
+    };
+    if (setters[flag]) setters[flag](false);
+
+    if (typeof applyWidgetVisibility === 'function') applyWidgetVisibility();
+    if (typeof _saveLayout === 'function') _saveLayout();
 }

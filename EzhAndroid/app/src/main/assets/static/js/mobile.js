@@ -15,6 +15,19 @@
 
     function switchTab(tab) {
         if (tab !== "schedule" && tab !== "day" && tab !== "people" && tab !== "widgets" && tab !== "settings") tab = "schedule";
+
+        // Повторный клик по «Расписанию» — вернуться к сегодняшнему дню.
+        if (tab === "schedule" && document.body.getAttribute("data-mobile-tab") === "schedule") {
+            if (typeof goToToday === "function") goToToday();
+            setTimeout(function () {
+                var todayCol = document.querySelector("#calendar .day-col.day-today");
+                if (todayCol && typeof todayCol.scrollIntoView === "function") {
+                    todayCol.scrollIntoView({ behavior: "smooth", block: "center" });
+                }
+            }, 80);
+            return;
+        }
+
         document.body.setAttribute("data-mobile-tab", tab);
         try { localStorage.setItem(STORAGE_KEY, tab); } catch (e) {}
         updateNavActive(tab);
@@ -100,10 +113,25 @@
         else if (tab === 'schedule' || tab === 'people') changeWeek(dir);
     };
 
+    // Порядок вкладок для свайпов по нижней панели.
+    var TAB_ORDER = ["schedule", "day", "people", "widgets", "settings"];
+
+    function swipeTabs(dir) {
+        var current = document.body.getAttribute("data-mobile-tab") || "schedule";
+        var idx = TAB_ORDER.indexOf(current);
+        if (idx < 0) idx = 0;
+        var next = idx + dir;
+        if (next < 0 || next >= TAB_ORDER.length) return;
+        switchTab(TAB_ORDER[next]);
+    }
+    window.swipeTabs = swipeTabs;
+
     function bindWeekSwipes() {
         bindSwipe(document.getElementById('mainCalendarGridContainer'), window.swipeWeek);
         bindSwipe(document.getElementById('dayViewContainer'), window.swipeWeek);
         bindSwipe(document.getElementById('mainColumnSections'), window.swipeWeek);
+        // Свайп по нижней панели переключает вкладки.
+        bindSwipe(document.getElementById('mobileBottomNav'), swipeTabs);
     }
 
     window.openDayMode = function(dateStr) {

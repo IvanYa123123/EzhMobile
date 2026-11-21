@@ -190,7 +190,24 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/schedule_all') return sendJson(res, 200, schedule());
     if (p === '/api/schedule_sync') return sendJson(res, 200, schedule());
 
-    if (p === '/api/moodle/status') return sendJson(res, 200, { logged_in: false });
+    if (p === '/api/moodle/status') return sendJson(res, 200, { logged_in: process.env.EZH_STUB_PRO === '1' });
+
+    if (p === '/api/moodle/stats') {
+        const data = process.env.EZH_STUB_PRO === '1' ? [{
+            id: 101,
+            name: 'Архитектура ЭВМ (ЛЗ)',
+            assignments: [
+                { id: 1, type: 'assign', name: 'Лабораторная 1', status: 'Ожидает', grade: '—', due: '05.03.2027', due_iso: '2027-03-05', grade_num: null },
+                { id: 2, type: 'assign', name: 'Лабораторная 2', status: 'Сдано', grade: '5', due: '', due_iso: '', grade_num: 5 },
+                { id: 3, type: 'quiz', name: 'Тест по лекциям', status: 'Тест', grade: '—', due: '01.03.2027', due_iso: '2027-03-01', grade_num: null },
+                // Уже отправленная работа не должна попадать в «Предложения».
+                { id: 4, type: 'assign', name: 'Лабораторная 3', status: 'На проверке', grade: '—', due: '20.02.2027', due_iso: '2027-02-20', grade_num: null },
+            ],
+        }] : [];
+        return sendJson(res, 200, { data, timestamp: Math.floor(Date.now() / 1000), warnings: [], incomplete: false });
+    }
+
+    if (p === '/api/moodle/logout') return sendJson(res, 200, { success: true });
 
     return sendJson(res, 404, { error: 'not found' });
   } catch (e) {
