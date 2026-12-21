@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import com.ezh.diary.core.storage.readJsonElement
 
@@ -40,7 +41,9 @@ fun Route.scheduleRoutes(deps: ApiDeps) {
             return@get call.respondJson(JsonArray(emptyList()))
         }
         if (result.schedule.isNotEmpty()) {
-            deps.scheduleCache.save(cacheFile, result.schedule)
+            // Частичную загрузку сохраняем только в пустой кэш: иначе недогруженный
+            // результат (exhausted=true) может затереть ранее скачанные недели.
+            if (!result.exhausted || cached == null) deps.scheduleCache.save(cacheFile, result.schedule)
             if (!result.exhausted) deps.syncTimes.markSynced("${group}_$subgroup")
         }
         call.respondSchedule(JsonArray(result.schedule), result.exhausted)
@@ -66,9 +69,15 @@ fun Route.scheduleRoutes(deps: ApiDeps) {
         if (result.schedule.isEmpty()) {
             return@get call.respondJson(JsonArray(cached.orEmpty()))
         }
-        deps.scheduleCache.save(cacheFile, result.schedule)
+        // Если частичная загрузка не приносит более поздних дат, а в кэше уже
+        // есть расписание — не затираем кэш и отдаём его (иначе медленная сеть
+        // снова «съест» уже полученные недели, например экзамены в январе).
+        val keepCached = result.exhausted && cached != null && cached.isNotEmpty() &&
+            !bringsLaterDates(cached, result.schedule)
+        if (!keepCached) deps.scheduleCache.save(cacheFile, result.schedule)
         if (!result.exhausted) deps.syncTimes.markSynced(syncKey)
-        call.respondSchedule(JsonArray(result.schedule), result.exhausted)
+        val body = if (keepCached) cached.orEmpty() else result.schedule
+        call.respondSchedule(JsonArray(body), result.exhausted)
     }
 
     // Когда последний раз обновлялись расписание группы и расписания преподавателей
@@ -134,6 +143,16 @@ private fun parseGroupOrNull(call: ApplicationCall): String? = try {
 } catch (e: IllegalArgumentException) {
     null
 }
+
+/** Приносит ли новый список расписания даты позже, чем уже накопленный кэш. */
+private fun bringsLaterDates(cached: List<JsonObject>, fresh: List<JsonObject>): Boolean {
+    val oldMax = maxScheduleDate(cached)
+    val newMax = maxScheduleDate(fresh)
+    return newMax.isNotEmpty() && (oldMax.isEmpty() || newMax > oldMax)
+}
+
+private fun maxScheduleDate(items: List<JsonObject>): String =
+    items.mapNotNull { (it["date"] as? JsonPrimitive)?.contentOrNull }.maxOrNull().orEmpty()
 
 private suspend fun ApplicationCall.respondSchedule(body: JsonElement, exhausted: Boolean) {
     if (exhausted) response.header("X-Schedule-Exhausted", "1")

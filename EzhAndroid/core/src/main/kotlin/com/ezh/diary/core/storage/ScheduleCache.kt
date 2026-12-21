@@ -25,7 +25,10 @@ class ScheduleCache(private val log: (String) -> Unit = {}) {
         if (old != null && old.isNotEmpty() && schedule.size < old.size * 0.9) {
             val oldMax = old.mapNotNull { dateOf(it) }.maxOrNull().orEmpty()
             val newMax = schedule.mapNotNull { dateOf(it) }.maxOrNull().orEmpty()
-            val shrinks = !(newMax.isNotEmpty() && oldMax.isNotEmpty() && newMax < oldMax)
+            // Перезапись допустима, только если новый список доходит дальше старого
+            // (например, добавились экзамены в конце семестра), пусть даже он короче.
+            // Если же новый список заканчивается раньше — это обрезка, кэш сохраняем.
+            val shrinks = !(newMax.isNotEmpty() && oldMax.isNotEmpty() && newMax > oldMax)
             if (shrinks) {
                 log("[schedule_cache] защита: получено ${schedule.size}, в кэше ${old.size} — оставляю кэш")
                 return false

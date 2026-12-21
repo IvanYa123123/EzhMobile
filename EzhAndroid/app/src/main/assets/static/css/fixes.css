@@ -646,26 +646,18 @@ body.widget-dragging .mini-cal-events {
     margin-bottom: 5px;
     font-size: 0.75em;
     line-height: 1.25;
-    overflow: hidden;
-    cursor: pointer;
-    transition: background 0.15s;
+    overflow-wrap: break-word;
+    word-break: break-word;
 }
-.teacher-pair-card:hover { background: var(--bg-surface-alt); }
 .teacher-pair-head {
     display: flex;
     align-items: center;
     gap: 4px;
     margin-bottom: 2px;
 }
-.teacher-pair-toggle {
-    margin-left: auto;
-    font-size: 0.7em;
-    color: var(--text-muted);
-    transition: transform 0.2s ease;
-    flex-shrink: 0;
-}
-.teacher-pair-card.is-details-open .teacher-pair-toggle {
-    transform: rotate(180deg);
+.teacher-pair-lesson {
+    font-weight: 600;
+    color: var(--text-primary);
 }
 .teacher-pair-location {
     font-size: 0.9em;
@@ -674,18 +666,9 @@ body.widget-dragging .mini-cal-events {
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.teacher-pair-details {
-    margin-top: 4px;
-    padding-top: 4px;
-    border-top: 1px dashed var(--border-color);
-    font-size: 0.95em;
-}
-.teacher-pair-details[hidden] { display: none !important; }
-
-.teacher-pair-details > div {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+.teacher-pair-groups {
+    font-size: 0.85em;
+    color: var(--text-muted);
 }
 
 /* ============================================================
@@ -1523,4 +1506,151 @@ body[data-schedule-cols="2"] .schedule-item-type {
     background-color: var(--bg-surface-alt);
     border-color: var(--border-color);
     color: var(--text-secondary);
+}
+
+/* Логи в настройках и версия приложения. */
+.settings-logs-view {
+    max-height: 180px;
+    overflow: auto;
+    margin: 8px 0;
+    padding: 8px 10px;
+    background: var(--bg-surface-alt);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    line-height: 1.35;
+    color: var(--text-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+    user-select: text;
+    -webkit-user-select: text;
+}
+.settings-logs-view:empty { display: none; }
+.settings-version-footer {
+    text-align: center;
+    font-size: 0.75rem;
+    color: var(--text-muted, #6c757d);
+    opacity: 0.55;
+    padding: 10px 0 4px;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+/* Поиск: заметки, пары из расписания и события. */
+.search-result-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+.search-result-date {
+    font-size: 0.78em;
+    color: var(--text-muted);
+}
+.search-result-extra {
+    margin-top: 4px;
+    font-size: 0.78em;
+    color: var(--text-muted);
+    overflow-wrap: break-word;
+}
+.search-kind-badge {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 0.66em;
+    font-weight: 700;
+    line-height: 1.6;
+    white-space: nowrap;
+    flex-shrink: 0;
+    background: var(--accent-soft);
+    color: var(--accent-hover);
+}
+#searchResults .search-result-card {
+    animation: none;
+    opacity: 1;
+    transform: none;
+    transition: background 0.15s, border-color 0.15s, transform 0.15s;
+    border-left: 3px solid transparent;
+}
+#searchResults .search-result-card:hover {
+    border-left-color: var(--accent);
+    transform: translateX(2px);
+}
+#searchResults .search-result-pair {
+    border-left-color: var(--accent);
+}
+#searchResults .search-result-text mark,
+.search-pop-title mark,
+.search-pop-sub mark {
+    background: var(--accent-soft);
+    color: var(--accent-hover);
+    padding: 0 2px;
+    border-radius: 3px;
+}
+.search-empty {
+    text-align: center;
+    color: var(--text-secondary);
+    padding: 22px 10px 10px;
+    font-size: 0.9em;
+}
+.search-empty-icon {
+    font-size: 1.8em;
+    margin-bottom: 6px;
+    opacity: 0.7;
+}
+
+.search-pop {
+    padding: 4px 0 2px;
+}
+.search-pop-section {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 14px 2px;
+    font-size: 0.7em;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+}
+.search-pop-count {
+    font-weight: 600;
+    opacity: 0.8;
+}
+.search-pop-item {
+    white-space: normal;
+    padding: 6px 14px;
+    line-height: 1.3;
+}
+.search-pop-when {
+    font-size: 0.76em;
+    color: var(--text-muted);
+    margin-bottom: 1px;
+}
+.search-pop-title {
+    color: var(--text-primary);
+    overflow-wrap: break-word;
+}
+.search-pop-sub {
+    font-size: 0.8em;
+    color: var(--text-muted);
+    margin-top: 1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.search-pop-item:hover .search-pop-title,
+.search-pop-item:hover .search-pop-when,
+.search-pop-item:hover .search-pop-sub {
+    color: var(--accent-hover);
+}
+.search-pop-more {
+    padding: 6px 14px 4px;
+    font-size: 0.72em;
+    color: var(--text-muted);
+    text-align: center;
+    border-top: 1px solid var(--border-soft);
+    margin-top: 4px;
 }

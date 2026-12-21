@@ -193,6 +193,7 @@ async function renderDayView() {
     if (allItems.length === 0) {
         html += `<div class="text-center text-muted small mb-3">Пар и событий нет.</div>`;
     } else {
+        html += `<div class="day-pairs-grid">`;
         allItems.forEach(item => {
             let isEvent = item.is_event || (item.is_custom && item.is_event);
             let typeBadge = isEvent ? 'Событие' : (item.type_name || 'Пара');
@@ -213,6 +214,7 @@ async function renderDayView() {
                     ${item.location ? `<div class="text-muted small">${escapeHtml(item.location)}</div>` : ''}
                 </div>`;
         });
+        html += `</div>`;
     }
 
     html += `<div class="mt-4 mb-2 fw-bold text-secondary border-bottom pb-1">📝 Заметки на день</div>`;

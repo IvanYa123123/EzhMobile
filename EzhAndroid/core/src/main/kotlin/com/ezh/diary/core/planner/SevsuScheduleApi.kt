@@ -72,6 +72,10 @@ class SevsuScheduleApi(
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(Duration.ofSeconds(8))
             .readTimeout(Duration.ofSeconds(8))
+            // Один запрос недели не должен висеть дольше общего бюджета
+            // загрузки: при таймауте сработает штатный retry, а планировщик
+            // успеет дождаться остальных недель.
+            .callTimeout(Duration.ofSeconds(8))
             .build()
     }
 }

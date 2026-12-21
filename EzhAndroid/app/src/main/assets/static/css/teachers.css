@@ -61,10 +61,6 @@
     line-height: 1.25;
     overflow-wrap: break-word;
     word-break: break-word;
-    transition: background 0.15s;
-}
-.teacher-pair-card:hover {
-    background: var(--bg-surface-alt);
 }
 
 /* ============================================================

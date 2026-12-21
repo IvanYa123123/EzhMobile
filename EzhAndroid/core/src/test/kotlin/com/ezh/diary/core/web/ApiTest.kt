@@ -171,6 +171,58 @@ class ApiTest {
     }
 
     @Test
+    fun searchIncludesCachedSchedulePairs() = testApplication {
+        // Фиксируем «сегодня» = 2026-11-10, чтобы выбор ближайшей даты был детерминирован.
+        val todayMillis = java.time.LocalDate.of(2026, 11, 10)
+            .atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val deps = newDeps(clock = { todayMillis })
+        application { ezhModule(deps) }
+
+        val cacheFile = deps.files.scheduleCacheFile("PIN", "0")
+        cacheFile.parentFile?.mkdirs()
+        deps.scheduleCache.save(
+            cacheFile,
+            listOf(
+                scheduleItem("2026-11-03", lesson = "Операционные системы", timeRange = "10:10 - 11:40"),
+                scheduleItem("2026-11-10", lesson = "Операционные системы", timeRange = "10:10 - 11:40"),
+                scheduleItem("2026-11-10", lesson = "Архитектура ЭВМ", timeRange = "11:50 - 13:20"),
+            ),
+        )
+
+        // Поиск по названию пары: повтор на разных неделях схлопывается до ближайшей даты.
+        val byLesson = Json.parseToJsonElement(
+            client.get("/api/search?q=операц&group=PIN&subgroup=0").bodyAsText(),
+        ).jsonObject
+        val pairs = byLesson["pairs"] as JsonArray
+        assertEquals(1, pairs.size)
+        val pair = pairs[0].jsonObject
+        assertEquals("2026-11-10", pair["date"]!!.jsonPrimitive.content)
+        assertEquals("Операционные системы", pair["lesson"]!!.jsonPrimitive.content)
+        assertEquals("10:10 - 11:40", pair["time_range"]!!.jsonPrimitive.content)
+        assertEquals("Иванов Иван Иванович", pair["teacher"]!!.jsonPrimitive.content)
+        assertEquals("I-101", pair["location"]!!.jsonPrimitive.content)
+        assertEquals(1, byLesson["count"]!!.jsonPrimitive.int)
+
+        // Поиск по преподавателю находит все уникальные пары (две разные дисциплины).
+        val byTeacher = Json.parseToJsonElement(
+            client.get("/api/search?q=иванов&group=PIN&subgroup=0").bodyAsText(),
+        ).jsonObject
+        assertEquals(2, (byTeacher["pairs"] as JsonArray).size)
+        assertEquals(2, byTeacher["count"]!!.jsonPrimitive.int)
+
+        // Без группы или с неизвестной группой пары не ищутся, но заметки работают.
+        val withoutGroup = Json.parseToJsonElement(client.get("/api/search?q=иванов").bodyAsText()).jsonObject
+        assertEquals(0, (withoutGroup["pairs"] as JsonArray).size)
+        val otherGroup = Json.parseToJsonElement(
+            client.get("/api/search?q=иванов&group=OTHER&subgroup=0").bodyAsText(),
+        ).jsonObject
+        assertEquals(0, (otherGroup["pairs"] as JsonArray).size)
+        // Некорректная группа просто не даёт пар и не роняет поиск.
+        val badGroup = client.get("/api/search?q=иванов&group=bad%20group").bodyAsText()
+        assertEquals(0, (Json.parseToJsonElement(badGroup).jsonObject["pairs"] as JsonArray).size)
+    }
+
+    @Test
     fun customScheduleCrud() = testApplication {
         val deps = newDeps()
         application { ezhModule(deps) }
@@ -257,6 +309,33 @@ class ApiTest {
         assertNotNull(ics.headers["Content-Disposition"])
         assertTrue(ics.bodyAsText().contains("BEGIN:VCALENDAR"))
         assertTrue(ics.bodyAsText().contains("SUMMARY:Математика (Лекция)"))
+    }
+
+    @Test
+    fun scheduleSyncKeepsCacheWhenPartialLoadHasNoNewDates() = testApplication {
+        val partial = listOf(scheduleItem("2026-11-12"))
+        val deps = newDeps(FakePlanner(partial, exhausted = true))
+        application { ezhModule(deps) }
+
+        // В кэше уже лежит полное расписание с январскими экзаменами.
+        deps.files.ensure()
+        val cacheFile = deps.files.scheduleCacheFile("PIN", "0")
+        val full = listOf(
+            scheduleItem("2026-11-12"),
+            scheduleItem("2026-12-01"),
+            scheduleItem("2027-01-11"),
+            scheduleItem("2027-01-23"),
+        )
+        assertTrue(deps.scheduleCache.save(cacheFile, full))
+
+        val sync = client.get("/api/schedule_sync?group=PIN&subgroup=0&force=1")
+        assertEquals(HttpStatusCode.OK, sync.status)
+        assertEquals("1", sync.headers["X-Schedule-Exhausted"])
+        // Ответ и кэш — прежнее полное расписание, а не частичный обрезок.
+        val body = Json.parseToJsonElement(sync.bodyAsText()) as JsonArray
+        assertEquals(full.size, body.size)
+        assertEquals("2027-01-23", body.last().jsonObject["date"]!!.jsonPrimitive.content)
+        assertEquals(full.size, deps.scheduleCache.read(cacheFile)?.size)
     }
 
     @Test

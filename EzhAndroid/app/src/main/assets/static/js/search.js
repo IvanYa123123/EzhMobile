@@ -1,12 +1,23 @@
-// Глобальный поиск: инлайн-поле в шапке + модалка (fallback для Ctrl+K).
-// v3.19.0: инлайн-поле живёт в компактной шапке (#globalSearchInput),
-// результаты — position:absolute под шапкой, ширина клампится по вьюпорту.
+// Глобальный поиск: заметки, события и пары из расписания.
+// Инлайн-поле в компактной шапке (#globalSearchInput) + модалка (Ctrl+K).
 
 let _searchDebounceTimer = null;
-let _searchResults = { tasks: [], events: [] };
+let _searchResults = { tasks: [], events: [], pairs: [] };
 let _searchLastQuery = '';
 
 const _searchMeta = { count: 0, query: '' };
+
+function _searchData(data) {
+    return {
+        tasks:  Array.isArray(data && data.tasks)  ? data.tasks  : [],
+        events: Array.isArray(data && data.events) ? data.events : [],
+        pairs:  Array.isArray(data && data.pairs)  ? data.pairs  : [],
+    };
+}
+
+function _searchTotal(res) {
+    return res.tasks.length + res.events.length + res.pairs.length;
+}
 
 // === Инлайн-поиск в шапке ===
 let _inlineSearchDebounce = null;
@@ -20,7 +31,7 @@ function initInlineSearch() {
     if (!_inlineSearchDropdown) {
         _inlineSearchDropdown = document.createElement('div');
         _inlineSearchDropdown.id = 'globalSearchResults';
-        _inlineSearchDropdown.className = 'autocomplete-list';
+        _inlineSearchDropdown.className = 'autocomplete-list search-pop';
         _inlineSearchDropdown.style.position = 'absolute';
         document.body.appendChild(_inlineSearchDropdown);
     }
@@ -51,33 +62,49 @@ function initInlineSearch() {
     }
 
     function _renderInlineResults(data, q) {
-        const tasks  = Array.isArray(data.tasks)  ? data.tasks  : [];
-        const events = Array.isArray(data.events) ? data.events : [];
+        const res = _searchData(data);
+        const { tasks, events, pairs } = res;
 
-        if (tasks.length === 0 && events.length === 0) {
+        if (_searchTotal(res) === 0) {
             dropdown.innerHTML = `<div class="autocomplete-item autocomplete-empty">Ничего не найдено по «${escapeHtml(q)}»</div>`;
             return;
         }
 
         let html = '';
-        if (tasks.length > 0) {
-            html += `<div class="search-section-title" style="padding: 6px 14px 2px; margin: 0;">📝 Заметки</div>`;
-            tasks.slice(0, 5).forEach(t => {
-                html += `<div class="autocomplete-item" data-date="${escapeAttr(t.date)}" style="display: flex; align-items: baseline; gap: 8px; white-space: normal;">
-                    <span style="color: var(--text-muted); font-size: 0.8em; flex-shrink: 0; min-width: 68px;">${formatDateRu(t.date)}</span>
-                    <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${highlightText(t.text, q)}</span>
+        if (pairs.length > 0) {
+            html += `<div class="search-pop-section"><span>📚 Пары</span><span class="search-pop-count">${pairs.length}</span></div>`;
+            pairs.slice(0, 4).forEach(p => {
+                const sub = [p.type_name, p.teacher, p.location].filter(Boolean)
+                    .map(x => highlightText(x, q)).join(' · ');
+                html += `<div class="autocomplete-item search-pop-item" data-date="${escapeAttr(p.date)}">
+                    <div class="search-pop-when">${formatDateRu(p.date)}${p.time_range ? ' · ' + escapeHtml(p.time_range) : ''}</div>
+                    <div class="search-pop-title">${highlightText(p.lesson, q)}</div>
+                    ${sub ? `<div class="search-pop-sub">${sub}</div>` : ''}
                 </div>`;
             });
         }
         if (events.length > 0) {
-            html += `<div class="search-section-title" style="padding: 6px 14px 2px; margin: 0;">🎯 События</div>`;
-            events.slice(0, 5).forEach(ev => {
-                html += `<div class="autocomplete-item" data-date="${escapeAttr(ev.base_date)}" style="display: flex; align-items: baseline; gap: 8px; white-space: normal;">
-                    <span style="color: var(--text-muted); font-size: 0.8em; flex-shrink: 0; min-width: 68px;">${formatDateRu(ev.base_date)}</span>
-                    <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${highlightText(ev.lesson, q)}</span>
+            html += `<div class="search-pop-section"><span>🎯 События</span><span class="search-pop-count">${events.length}</span></div>`;
+            events.slice(0, 4).forEach(ev => {
+                const sub = [ev.is_event ? 'Событие' : 'Пара', ev.time_range, ev.location].filter(Boolean)
+                    .map(x => highlightText(x, q)).join(' · ');
+                html += `<div class="autocomplete-item search-pop-item" data-date="${escapeAttr(ev.base_date)}">
+                    <div class="search-pop-when">${formatDateRu(ev.base_date)}</div>
+                    <div class="search-pop-title">${highlightText(ev.lesson, q)}</div>
+                    ${sub ? `<div class="search-pop-sub">${sub}</div>` : ''}
                 </div>`;
             });
         }
+        if (tasks.length > 0) {
+            html += `<div class="search-pop-section"><span>📝 Заметки</span><span class="search-pop-count">${tasks.length}</span></div>`;
+            tasks.slice(0, 5).forEach(t => {
+                html += `<div class="autocomplete-item search-pop-item" data-date="${escapeAttr(t.date)}">
+                    <div class="search-pop-when">${formatDateRu(t.date)}${t.status && t.status !== 'green' ? ' · ' + escapeHtml(statusLabel(t.status)) : ''}</div>
+                    <div class="search-pop-title">${highlightText(t.text, q)}</div>
+                </div>`;
+            });
+        }
+        html += `<div class="search-pop-more">Всего найдено: ${_searchTotal(res)}</div>`;
         dropdown.innerHTML = html;
     }
 
@@ -120,11 +147,22 @@ function initInlineSearch() {
     window.addEventListener('resize', () => { if (dropdown.style.display === 'block') position(); });
 }
 
+// Переход к результату должен открыть «Расписание», даже если поиск
+// запущен из «Дня», «Людей» или «Настроек»: сам jumpToDate вкладку не меняет.
+function _ensureScheduleVisible() {
+    if (window.innerWidth >= 992) return;
+    const tab = document.body.getAttribute('data-mobile-tab');
+    if (tab && tab !== 'schedule' && typeof switchMobileTab === 'function') {
+        switchMobileTab('schedule');
+    }
+}
+
 function onInlineSearchClick(dateStr) {
     const input = document.getElementById('globalSearchInput');
     if (input) input.value = '';
     if (_inlineSearchDropdown) _inlineSearchDropdown.style.display = 'none';
     if (typeof closeInlineSearch === 'function') closeInlineSearch();
+    _ensureScheduleVisible();
     if (typeof jumpToDate === 'function') jumpToDate(dateStr);
 }
 
@@ -174,7 +212,7 @@ function openSearchModal() {
 
 function closeSearchModal() {
     const modalEl = document.getElementById('searchModal');
-    const modal = bootstrap.Modal.getInstance(modalEl);
+    const modal = modalEl ? bootstrap.Modal.getInstance(modalEl) : null;
     if (modal) modal.hide();
 }
 
@@ -203,7 +241,7 @@ function initSearch() {
     });
     modalEl.addEventListener('hidden.bs.modal', () => {
         input.value = '';
-        _searchResults = { tasks: [], events: [] };
+        _searchResults = { tasks: [], events: [], pairs: [] };
         _searchLastQuery = '';
         _searchMeta.count = 0;
         _searchMeta.query = '';
@@ -221,7 +259,7 @@ async function runSearch(rawQuery) {
     const container = document.getElementById('searchResults');
 
     if (q.length < 2) {
-        _searchResults = { tasks: [], events: [] };
+        _searchResults = { tasks: [], events: [], pairs: [] };
         _searchMeta.count = 0;
         renderSearchResults();
         return;
@@ -235,13 +273,9 @@ async function runSearch(rawQuery) {
         const data = await apiSearch(q);
         if (q !== _searchLastQuery) return;
 
-        _searchResults = {
-            tasks:  Array.isArray(data.tasks)  ? data.tasks  : [],
-            events: Array.isArray(data.events) ? data.events : []
-        };
-        _searchMeta.count = (typeof data.count === 'number')
-            ? data.count
-            : (_searchResults.tasks.length + _searchResults.events.length);
+        _searchResults = _searchData(data);
+        const total = _searchTotal(_searchResults);
+        _searchMeta.count = (typeof data.count === 'number') ? data.count : total;
         renderSearchResults();
 
     } catch (e) {
@@ -257,6 +291,10 @@ async function runSearch(rawQuery) {
     }
 }
 
+function _searchBadge(text) {
+    return text ? `<span class="search-kind-badge">${text}</span>` : '';
+}
+
 function renderSearchResults() {
     const container = document.getElementById('searchResults');
     if (!container) return;
@@ -270,11 +308,15 @@ function renderSearchResults() {
 
     const tasks  = _searchResults.tasks  || [];
     const events = _searchResults.events || [];
+    const pairs  = _searchResults.pairs  || [];
+    const total = tasks.length + events.length + pairs.length;
 
-    if (tasks.length === 0 && events.length === 0) {
+    if (total === 0) {
         container.innerHTML = `
-            <div class="text-center text-muted small py-4">
-                Ничего не найдено по запросу «${escapeHtml(q)}»
+            <div class="search-empty">
+                <div class="search-empty-icon">🔍</div>
+                <div>Ничего не найдено по запросу «${escapeHtml(q)}»</div>
+                <div class="text-muted small mt-1">Попробуйте другое слово или проверьте раскладку</div>
             </div>
             <div class="search-meta">Запрос: «${escapeHtml(q)}» · Найдено: 0</div>`;
         return;
@@ -282,67 +324,82 @@ function renderSearchResults() {
 
     let html = '';
 
+    if (pairs.length > 0) {
+        html += `<div class="search-section-title">📚 Пары из расписания · ${pairs.length}</div>`;
+        pairs.forEach(p => {
+            const dateStr = formatDateRu(p.date);
+            const time = p.time_range ? ` · ${escapeHtml(p.time_range)}` : '';
+            const extra = [];
+            if (p.teacher) extra.push(`👤 ${highlightText(p.teacher, q)}`);
+            if (p.location) extra.push(`📍 ${highlightText(p.location, q)}`);
+            html += `
+                <div class="search-result-card search-result-pair" onclick="onSearchResultClick('${escapeAttr(p.date)}')">
+                    <div class="search-result-head">
+                        <span class="search-result-date">📅 ${dateStr}${time}</span>
+                        ${_searchBadge(highlightText(p.type_name || '', q))}
+                    </div>
+                    <div class="search-result-text">${highlightText(p.lesson, q)}</div>
+                    ${extra.length ? `<div class="search-result-extra">${extra.join(' · ')}</div>` : ''}
+                </div>`;
+        });
+    }
+
+    if (events.length > 0) {
+        html += `<div class="search-section-title mt-3">✏️ События и пары · ${events.length}</div>`;
+        events.forEach(ev => {
+            const kindLabel = ev.is_event ? 'Событие' : 'Своя пара';
+            const time = ev.time_range ? ` · ${escapeHtml(ev.time_range)}` : '';
+            const extra = [];
+            if (ev.type_name) extra.push(highlightText(ev.type_name, q));
+            if (ev.teacher) extra.push(`👤 ${highlightText(ev.teacher, q)}`);
+            if (ev.location) extra.push(`📍 ${highlightText(ev.location, q)}`);
+            html += `
+                <div class="search-result-card" onclick="onSearchResultClick('${escapeAttr(ev.base_date)}')">
+                    <div class="search-result-head">
+                        <span class="search-result-date">📅 ${formatDateRu(ev.base_date)}${time}</span>
+                        ${_searchBadge(escapeHtml(kindLabel))}
+                    </div>
+                    <div class="search-result-text">${highlightText(ev.lesson, q)}</div>
+                    ${extra.length ? `<div class="search-result-extra">${extra.join(' · ')}</div>` : ''}
+                </div>`;
+        });
+    }
+
     if (tasks.length > 0) {
-        html += `<div class="search-section-title">📝 Заметки · ${tasks.length}</div>`;
+        html += `<div class="search-section-title mt-3">📝 Заметки · ${tasks.length}</div>`;
         tasks.forEach(t => {
             const label = statusLabel(t.status);
             const color = statusColor(t.status);
-            const dateStr = formatDateRu(t.date);
             html += `
-                <div class="search-result-card" onclick="onSearchResultClick('${t.date}')">
-                    <div class="d-flex justify-content-between align-items-start mb-1">
-                        <span class="text-muted small">📅 ${dateStr}</span>
-                        <span class="badge" style="background:${color}; font-size:0.65em;">${label}</span>
+                <div class="search-result-card search-result-note" onclick="onSearchResultClick('${escapeAttr(t.date)}')">
+                    <div class="search-result-head">
+                        <span class="search-result-date">📅 ${formatDateRu(t.date)}</span>
+                        <span class="badge" style="background:${color}; font-size:0.65em;">${escapeHtml(label)}</span>
                     </div>
                     <div class="search-result-text">${highlightText(t.text, q)}</div>
                 </div>`;
         });
     }
 
-    if (events.length > 0) {
-        html += `<div class="search-section-title mt-3">🎯 События и пары · ${events.length}</div>`;
-        events.forEach(ev => {
-            const kindLabel = ev.is_event ? 'Событие' : 'Пара';
-            const kindColor = ev.is_event ? '#10b981' : '#8b5cf6';
-            const dateStr = formatDateRu(ev.base_date);
-            const time = ev.time_range ? ` · ${ev.time_range}` : '';
-
-            const extra = [];
-            if (ev.type_name) extra.push(escapeHtml(ev.type_name));
-            if (ev.location)  extra.push(escapeHtml(ev.location));
-            if (ev.teacher)   extra.push(escapeHtml(ev.teacher));
-            const extraHtml = extra.length
-                ? `<div class="text-muted small mt-1">${extra.join(' · ')}</div>`
-                : '';
-
-            html += `
-                <div class="search-result-card" onclick="onSearchResultClick('${ev.base_date}')">
-                    <div class="d-flex justify-content-between align-items-start mb-1">
-                        <span class="text-muted small">📅 ${dateStr}${time}</span>
-                        <span class="badge" style="background:${kindColor}; font-size:0.65em;">${kindLabel}</span>
-                    </div>
-                    <div class="search-result-text">${highlightText(ev.lesson, q)}</div>
-                    ${extraHtml}
-                </div>`;
-        });
-    }
-
-    html += `<div class="search-meta">Запрос: «${escapeHtml(q)}» · Найдено: ${_searchMeta.count}</div>`;
+    html += `<div class="search-meta">Запрос: «${escapeHtml(q)}» · Найдено: ${_searchMeta.count || total}</div>`;
 
     container.innerHTML = html;
 }
 
 function onSearchResultClick(dateStr) {
     closeSearchModal();
+    _ensureScheduleVisible();
     if (typeof jumpToDate === 'function') jumpToDate(dateStr);
 }
 
 function jumpToFirstResult() {
     if (_searchLastQuery.length < 2) return;
-    const t = _searchResults.tasks || [];
+    const p = _searchResults.pairs || [];
     const e = _searchResults.events || [];
-    if (t.length > 0) return onSearchResultClick(t[0].date);
+    const t = _searchResults.tasks || [];
+    if (p.length > 0) return onSearchResultClick(p[0].date);
     if (e.length > 0) return onSearchResultClick(e[0].base_date);
+    if (t.length > 0) return onSearchResultClick(t[0].date);
 }
 
 function statusLabel(s) {

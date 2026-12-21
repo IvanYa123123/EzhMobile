@@ -84,7 +84,14 @@ async function apiLoadCustomSchedule(g)   { return apiGet(`/api/custom_schedule?
 async function apiCreateCustomSchedule(x) { return apiPost('/api/custom_schedule', x); }
 async function apiUpdateCustomSchedule(id, x) { return apiPut(`/api/custom_schedule/${id}`, x); }
 async function apiDeleteCustomSchedule(id)    { return apiDelete(`/api/custom_schedule/${id}`); }
-async function apiSearch(q)                   { return apiGet(`/api/search?q=${encodeURIComponent(q)}`); }
+async function apiSearch(q) {
+    const group = (document.getElementById('groupSelect')?.value || '').trim();
+    const subgroup = document.getElementById('subgroupSelect')?.value || '0';
+    let url = `/api/search?q=${encodeURIComponent(q)}`;
+    if (group) url += `&group=${encodeURIComponent(group)}&subgroup=${encodeURIComponent(subgroup)}`;
+    return apiGet(url);
+}
+async function apiHealth()                    { return apiGet('/api/health'); }
 async function apiSyncScheduleForce(group, sg){ return _fetchScheduleResult(`/api/schedule_sync?group=${encodeURIComponent(group)}&subgroup=${sg}&force=1`); }
 async function apiLoadSyncInfo(group, sg)   { return apiGet(`/api/sync_info?group=${encodeURIComponent(group)}&subgroup=${sg}`); }
 

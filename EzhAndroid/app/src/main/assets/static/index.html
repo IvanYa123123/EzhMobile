@@ -62,7 +62,7 @@
     </div>
     <div id="compactSearchRow" class="d-none align-items-center gap-2 w-100">
         <input type="text" id="globalSearchInput" class="form-control form-control-sm"
-               placeholder="Поиск по заметкам…" autocomplete="new-password"
+               placeholder="Поиск заметок, пар и событий…" autocomplete="new-password"
                autocorrect="off" autocapitalize="off" spellcheck="false">
         <button class="btn btn-sm btn-outline-secondary fw-bold" onclick="closeInlineSearch()">Отмена</button>
     </div>
@@ -372,7 +372,7 @@
 <div class="modal fade" id="searchModal" tabindex="-1">
   <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content border-0 shadow">
     <div class="modal-header py-2 bg-light">
-      <div class="input-group input-group-sm flex-grow-1"><span class="input-group-text border-end-0">🔍</span><input type="text" id="searchInput" class="form-control border-start-0" placeholder="Поиск по заметкам и событиям..." autocomplete="off"></div>
+      <div class="input-group input-group-sm flex-grow-1"><span class="input-group-text border-end-0">🔍</span><input type="text" id="searchInput" class="form-control border-start-0" placeholder="Поиск по заметкам, парам и событиям..." autocomplete="off"></div>
       <button type="button" class="btn-close ms-2" data-bs-dismiss="modal"></button>
     </div>
     <div class="modal-body" id="searchResults"></div>
@@ -499,6 +499,18 @@
               <optgroup label="OLED"><option value="oled">🌑 OLED Deep</option><option value="oled-warm">🔥 OLED Warm</option></optgroup>
             </select></div>
         </div>
+        <div class="settings-group">
+          <div class="settings-group-title">🪲 Логи и отладка</div>
+          <label class="settings-row" for="settingsToggleLogs"><span class="settings-row-label">Вести журнал отладки</span><input class="form-check-input" type="checkbox" id="settingsToggleLogs" onchange="saveSettingsFromUI()"></label>
+          <div class="settings-hint-box">Ошибки, предупреждения и сбои сети сохраняются на устройстве (последние 300 записей). Если что-то сломалось — нажмите «Копировать» и пришлите журнал разработчику.</div>
+          <pre id="settingsLogsView" class="settings-logs-view">Журнал пуст.</pre>
+          <div class="d-flex gap-2 align-items-center">
+            <button type="button" class="btn btn-sm btn-outline-primary" id="settingsLogsCopyBtn" onclick="ezhCopyLogs()">📋 Копировать</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="settingsLogsClearBtn" onclick="ezhClearLogs()">🗑 Очистить</button>
+            <span id="settingsLogsCount" class="text-muted small ms-auto"></span>
+          </div>
+        </div>
+        <div class="settings-version-footer" id="settingsAppVersion" title="Версия приложения"></div>
         </div>
       </div>
     </div>

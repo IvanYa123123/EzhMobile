@@ -36,48 +36,61 @@ class TeacherService(
     private val lock = Any()
     private var teachersRefreshRunning = false
     private var backgroundStarted = false
+    private val scheduleRefreshInFlight = mutableSetOf<String>()
 
     /** Список преподавателей; [force] — синхронно сходить на сайт. */
     fun teachers(force: Boolean): List<Teacher> {
         val cache = readTeachersCache()
         val cached = cache?.let { cleanTeachers(it.items) }.orEmpty()
-        if (cache != null && !force && nowSeconds() - cache.updatedAt < TEACHERS_LIST_TTL) {
+        if (cache != null && !force && cached.isNotEmpty() && nowSeconds() - cache.updatedAt < TEACHERS_LIST_TTL) {
             return cached
         }
         if (cached.isNotEmpty() && !force) {
             startTeachersRefresh()
             return cached
         }
-        val fetched = cleanTeachers(fetchTeachers())
+        val fetched = try {
+            cleanTeachers(fetchTeachers())
+        } catch (e: Exception) {
+            log("[teachers] fetch failed: ${e.message}")
+            emptyList()
+        }
         if (fetched.isNotEmpty()) {
             writeTeachersCache(fetched)
             return fetched
         }
+        // Сайт недоступен — не теряем уже сохранённый локальный список.
         return cached
     }
 
-    /** Расписание преподавателя; [force] — игнорировать свежий кэш. */
+    /**
+     * Расписание преподавателя.
+     *
+     * Любой локальный кэш (даже просроченный) отдаётся сразу: устаревший
+     * обновляется одной фоновой попыткой и не блокирует ответ сетью.
+     * [force] — ручное обновление: синхронная попытка с ограниченным
+     * временем; при неудаче/таймауте возвращается прежний кэш.
+     */
     fun schedule(slugRaw: String?, force: Boolean): List<TeacherLesson> {
         val slug = validateSlug(slugRaw) ?: return emptyList()
         val icsFile = File(schedulesDir, "$slug.ics")
         val metaFile = File(schedulesDir, "$slug.meta.json")
+        val cached = readScheduleCache(icsFile, metaFile)
 
-        if (!force) {
-            val cached = readScheduleCache(icsFile, metaFile)
-            if (cached != null && cached.ageSeconds < TEACHER_SCHEDULE_TTL) return cached.lessons
-        }
-
-        val fresh = api.ics(slug)
-        if (fresh != null) {
-            val lessons = IcsParser.parse(fresh)
-            if (lessons.isNotEmpty()) {
-                writeTextAtomically(icsFile, fresh)
-                writeMeta(metaFile)
-                return lessons
+        if (cached != null) {
+            if (!force) {
+                if (cached.ageSeconds >= TEACHER_SCHEDULE_TTL) {
+                    startScheduleRefresh(slug, icsFile, metaFile)
+                }
+                return cached.lessons
             }
-            log("[teacher_ics] $slug: ICS пустой после парсинга")
+            // force: пробуем сеть, но не теряем уже сохранённое расписание.
+            return fetchAndStoreSchedule(slug, icsFile, metaFile) ?: cached.lessons
         }
-        return readScheduleCache(icsFile, metaFile)?.lessons ?: emptyList()
+
+        // Кэша нет — только здесь запрос ждёт сеть. Верхняя граница задана
+        // таймаутами SevsuTeachersApi (~20 с, меньше 30-секундного таймаута JS).
+        return fetchAndStoreSchedule(slug, icsFile, metaFile) ?: emptyList()
     }
 
     /** Фоновый прогрев устаревших расписаний (раз в [intervalSeconds]). */
@@ -132,18 +145,85 @@ class TeacherService(
         if (stale.isEmpty()) return
 
         for (slug in stale) {
-            try {
-                schedule(slug, force = true)
-            } catch (e: Exception) {
-                log("[teacher_bg] $slug: ${e.message}")
+            if (beginScheduleRefresh(slug)) {
+                try {
+                    fetchAndStoreSchedule(
+                        slug,
+                        File(schedulesDir, "$slug.ics"),
+                        File(schedulesDir, "$slug.meta.json"),
+                    )
+                } catch (e: Exception) {
+                    log("[teacher_bg] $slug: ${e.message}")
+                } finally {
+                    endScheduleRefresh(slug)
+                }
             }
             sleep(1500)
         }
     }
 
-    private fun isScheduleStale(slug: String): Boolean {
+    /**
+     * Одна фоновая попытка обновить расписание. Для одного slug одновременно
+     * выполняется не больше одной задачи: повторные запросы получают кэш сразу.
+     */
+    private fun startScheduleRefresh(slug: String, icsFile: File, metaFile: File) {
+        if (!beginScheduleRefresh(slug)) return
+        try {
+            background {
+                try {
+                    fetchAndStoreSchedule(slug, icsFile, metaFile)
+                } catch (e: Exception) {
+                    log("[teacher_bg] $slug: ${e.message}")
+                } finally {
+                    endScheduleRefresh(slug)
+                }
+            }
+        } catch (e: Exception) {
+            endScheduleRefresh(slug)
+            log("[teacher_bg] $slug: ${e.message}")
+        }
+    }
+
+    private fun beginScheduleRefresh(slug: String): Boolean = synchronized(lock) {
+        scheduleRefreshInFlight.add(slug)
+    }
+
+    private fun endScheduleRefresh(slug: String) {
+        synchronized(lock) { scheduleRefreshInFlight.remove(slug) }
+    }
+
+    /**
+     * Одна сетевая попытка: вернуть свежее расписание и атомарно обновить
+     * .ics и .meta.json. null — сеть/парсинг не дали пригодных данных.
+     */
+    private fun fetchAndStoreSchedule(slug: String, icsFile: File, metaFile: File): List<TeacherLesson>? {
+        val fresh = try {
+            api.ics(slug)
+        } catch (e: Exception) {
+            log("[teacher_ics] $slug: ${e.message}")
+            null
+        }
+        if (fresh == null) return null
+
+        val lessons = try {
+            IcsParser.parse(fresh)
+        } catch (e: Exception) {
+            log("[teacher_ics] $slug: parse failed: ${e.message}")
+            emptyList()
+        }
+        if (lessons.isEmpty()) {
+            log("[teacher_ics] $slug: ICS пустой после парсинга")
+            return null
+        }
+        synchronized(lock) {
+            if (writeTextAtomically(icsFile, fresh)) writeMeta(metaFile)
+        }
+        return lessons
+    }
+
+    private fun isScheduleStale(slug: String): Boolean = synchronized(lock) {
         val metaFile = File(schedulesDir, "$slug.meta.json")
-        return try {
+        try {
             val meta = EzhJson.parseToJsonElement(metaFile.readText()).jsonObject
             val ts = (meta["updated_at"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
             nowSeconds() - ts > TEACHER_SCHEDULE_TTL
@@ -157,9 +237,9 @@ class TeacherService(
     private fun cleanTeachers(items: List<Teacher>): List<Teacher> =
         items.filter { it.slug.isNotEmpty() && isPersonName(it.name) }
 
-    private fun readTeachersCache(): TeachersCache? {
-        if (!teachersFile.exists()) return null
-        return try {
+    private fun readTeachersCache(): TeachersCache? = synchronized(lock) {
+        if (!teachersFile.exists()) return@synchronized null
+        try {
             val root = EzhJson.parseToJsonElement(teachersFile.readText()).jsonObject
             val updatedAt = (root["updated_at"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
             val items = (root["items"] as? JsonArray).orEmpty().mapNotNull { element ->
@@ -175,33 +255,35 @@ class TeacherService(
     }
 
     private fun writeTeachersCache(items: List<Teacher>) {
-        try {
-            writeJsonAtomically(
-                teachersFile,
-                buildJsonObject {
-                    put("updated_at", JsonPrimitive(nowSeconds()))
-                    put("items", JsonArray(items.map {
-                        buildJsonObject {
-                            put("name", JsonPrimitive(it.name))
-                            put("slug", JsonPrimitive(it.slug))
-                        }
-                    }))
-                },
-                pretty = true,
-            )
-        } catch (e: Exception) {
-            log("[teachers] cache write failed: ${e.message}")
+        synchronized(lock) {
+            try {
+                writeJsonAtomically(
+                    teachersFile,
+                    buildJsonObject {
+                        put("updated_at", JsonPrimitive(nowSeconds()))
+                        put("items", JsonArray(items.map {
+                            buildJsonObject {
+                                put("name", JsonPrimitive(it.name))
+                                put("slug", JsonPrimitive(it.slug))
+                            }
+                        }))
+                    },
+                    pretty = true,
+                )
+            } catch (e: Exception) {
+                log("[teachers] cache write failed: ${e.message}")
+            }
         }
     }
 
-    private fun readScheduleCache(icsFile: File, metaFile: File): CachedSchedule? {
+    private fun readScheduleCache(icsFile: File, metaFile: File): CachedSchedule? = synchronized(lock) {
         val text = try {
             icsFile.readText(Charsets.UTF_8)
-        } catch (e: IOException) {
-            return null
+        } catch (e: Exception) {
+            return@synchronized null
         }
         val lessons = IcsParser.parse(text)
-        if (lessons.isEmpty()) return null
+        if (lessons.isEmpty()) return@synchronized null
 
         // Без .meta.json кэш считается старым: заодно не падаем на битом meta.
         var ageSeconds = Double.POSITIVE_INFINITY
@@ -212,7 +294,7 @@ class TeacherService(
         } catch (e: Exception) {
             // meta отсутствует или битая — возраст остаётся бесконечным
         }
-        return CachedSchedule(lessons, ageSeconds)
+        CachedSchedule(lessons, ageSeconds)
     }
 
     private fun writeMeta(file: File) {
@@ -226,16 +308,18 @@ class TeacherService(
         }
     }
 
-    private fun writeTextAtomically(file: File, text: String) {
-        try {
+    private fun writeTextAtomically(file: File, text: String): Boolean {
+        return try {
             val tmp = File(file.path + ".tmp")
             tmp.writeText(text, Charsets.UTF_8)
             if (!tmp.renameTo(file)) {
                 file.delete()
                 if (!tmp.renameTo(file)) throw IOException("не удалось заменить $file")
             }
+            true
         } catch (e: IOException) {
             log("[teacher_ics] write failed: ${e.message}")
+            false
         }
     }
 

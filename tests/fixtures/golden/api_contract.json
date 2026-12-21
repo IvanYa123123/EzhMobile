@@ -1162,6 +1162,7 @@
       "body": {
         "count": 0,
         "events": [],
+        "pairs": [],
         "tasks": []
       }
     },

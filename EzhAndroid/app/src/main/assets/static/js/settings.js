@@ -45,6 +45,8 @@ function fillSettingsForm() {
     updateNotificationsHint();
     restoreSettingsSections();
     refreshSyncInfo();
+    if (typeof refreshLogsUI === 'function') refreshLogsUI();
+    if (typeof refreshAppVersion === 'function') refreshAppVersion();
 }
 window.fillSettingsForm = fillSettingsForm;
 
@@ -205,6 +207,13 @@ function saveSettingsFromUI() {
     if (!THEMES.includes(theme)) theme = 'light';
     localStorage.setItem('theme', theme);
     applyTheme();
+
+    const logsCb = document.getElementById('settingsToggleLogs');
+    if (logsCb) {
+        logsEnabled = logsCb.checked;
+        try { localStorage.setItem(LOGS_ENABLED_KEY, logsEnabled ? 'true' : 'false'); } catch (e) {}
+        if (typeof refreshLogsUI === 'function') refreshLogsUI();
+    }
 
     renderCalendar();
     updateScheduleStatus();

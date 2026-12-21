@@ -138,8 +138,10 @@ async function loadTeacherSchedule(slug, force) {
         return teacherSchedulesCache[slug];
     } catch (e) {
         console.error('[teachers] schedule load failed', slug, e);
-        teacherSchedulesCache[slug] = [];
-        return [];
+        // Не затираем уже показанное расписание: сервер мог не ответить
+        // вовремя, а в кэше (в т.ч. локальном кэше сервера) данные остались.
+        if (!teacherSchedulesCache[slug]) teacherSchedulesCache[slug] = [];
+        return teacherSchedulesCache[slug];
     }
 }
 
@@ -366,14 +368,6 @@ function _countCommonPairsForTeacher(teacherDayPairs, myDaySchedule) {
 //  РЕНДЕР КАЛЕНДАРЯ ПРЕПОДАВАТЕЛЯ (одного)
 // ============================================================
 
-function toggleTeacherPairDetails(cardEl) {
-    if (!cardEl) return;
-    const details = cardEl.querySelector('.teacher-pair-details');
-    if (!details) return;
-    details.hidden = !details.hidden;
-    cardEl.classList.toggle('is-details-open', !details.hidden);
-}
-
 function renderTeachersCalendars() {
     const container = document.getElementById('teachersCalendarsContainer');
     if (!container) return;
@@ -410,7 +404,10 @@ function renderTeachersCalendars() {
     wrapper.appendChild(header);
 
     if (isLoading) {
-        wrapper.innerHTML += '<div class="text-center text-muted small py-3">Загрузка…</div>';
+        const loadingEl = document.createElement('div');
+        loadingEl.className = 'text-center text-muted small py-3';
+        loadingEl.textContent = 'Загрузка…';
+        wrapper.appendChild(loadingEl);
         container.appendChild(wrapper);
         return;
     }
@@ -439,20 +436,19 @@ function renderTeachersCalendars() {
                     : '';
                 const locHtml = p.location ? `<div class="teacher-pair-location">🚪 ${escapeHtml(p.location)}</div>` : '';
                 const groupsHtml = (p.groups && p.groups.length)
-                    ? `<div class="text-muted" style="font-size:0.85em;">${p.groups.map(g => escapeHtml(g)).join(', ')}</div>`
+                    ? `<div class="teacher-pair-groups">${p.groups.map(g => escapeHtml(g)).join(', ')}</div>`
                     : '';
 
+                // Раскрывающегося списка больше нет: предмет, аудитория и группы
+                // видны сразу — как в обычном расписании.
                 html += `
-                    <div class="teacher-pair-card" onclick="toggleTeacherPairDetails(this)" title="Показать/скрыть подробности">
+                    <div class="teacher-pair-card">
                         <div class="teacher-pair-head">
                             <strong class="text-primary">${escapeHtml(p.time_range)}</strong>${badge}
-                            <span class="teacher-pair-toggle">▼</span>
                         </div>
+                        <div class="teacher-pair-lesson">${escapeHtml(p.lesson)}</div>
                         ${locHtml}
-                        <div class="teacher-pair-details" hidden>
-                            <div>${escapeHtml(p.lesson)}</div>
-                            ${groupsHtml}
-                        </div>
+                        ${groupsHtml}
                     </div>`;
             });
         } else {

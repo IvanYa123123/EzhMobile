@@ -606,3 +606,202 @@ test('Про-режим: плашка «Войдите в Про-режим» с
   w.eval('for (let i = 1; i < 20000; i++) { clearTimeout(i); clearInterval(i); }');
   await sleep(200);
 });
+
+test('правки: один/два столбца в «Людях» и «Дне», логи, версия, поиск по парам и заметкам', async (t) => {
+  const port = 5103;
+  const base = `http://127.0.0.1:${port}`;
+  const server = spawn(process.execPath, [path.join(HERE, 'stub-server.mjs')], {
+    env: { ...process.env, EZH_TEST_PORT: String(port) },
+    stdio: 'ignore',
+  });
+  t.after(() => server.kill());
+  await until(async () => {
+    try {
+      return (await fetch(`${base}/api/health`)).ok;
+    } catch (e) {
+      return false;
+    }
+  }, 'запуска сервера', 60000);
+
+  const postJson = (pathname, body) => fetch(base + pathname, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  assert.ok((await postJson('/api/tracked_teachers', {
+    name: 'Абаев Евгений Александрович', slug: 'abaev-evgenij-aleksandrovich',
+  })).ok, 'тестовый преподаватель добавлен');
+  assert.ok((await postJson('/api/friends', { name: 'Друг Всех Подгрупп', group: GROUP, subgroup: '0' })).ok,
+    'тестовый друг добавлен');
+  assert.ok((await postJson('/api/tasks', {
+    date: '2026-12-22', text: 'Купить интегральные тетради по матанализу', status: 'orange',
+  })).ok, 'тестовая заметка добавлена');
+
+  const errors = [];
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on('jsdomError', (e) => errors.push(String((e && e.message) || e)));
+  virtualConsole.on('error', (...args) => errors.push(args.map(String).join(' ')));
+
+  const dom = await JSDOM.fromURL(`${base}/`, {
+    runScripts: 'dangerously',
+    resources: 'usable',
+    pretendToBeVisual: true,
+    virtualConsole,
+    beforeParse(window) {
+      Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+      window.localStorage.setItem('savedGroup', GROUP);
+      window.localStorage.setItem('savedSubgroup', '0');
+      window.__closed = false;
+      window.fetch = (input, init = {}) => {
+        if (window.__closed) return new Promise(() => {});
+        const url = typeof input === 'string' && input.startsWith('/') ? base + input
+          : (input && input.url ? input.url : String(input));
+        const options = { ...init };
+        delete options.signal;
+        return fetch(url, options);
+      };
+    },
+  });
+  const w = dom.window;
+  t.after(() => w.close());
+
+  await until(() => w.document.querySelectorAll('#calendar .day-col').length === 7, 'рендера 7 дней');
+
+  // --- Логи и версия внизу настроек ---
+  w.eval('openSettingsModal()');
+  await until(() => (w.document.getElementById('settingsAppVersion').textContent || '').trim() === '0.1.245',
+    'версии приложения внизу настроек');
+  const logsCb = w.document.getElementById('settingsToggleLogs');
+  assert.ok(logsCb, 'в настройках есть переключатель логов');
+  assert.equal(logsCb.checked, true, 'логи включены по умолчанию');
+  w.eval("console.error('ezh-smoke-log-line')");
+  await until(() => (w.document.getElementById('settingsLogsView').textContent || '').includes('ezh-smoke-log-line'),
+    'записи ошибки в журнале настроек');
+  assert.match(w.localStorage.getItem('ezhDebugLogs') || '', /ezh-smoke-log-line/,
+    'журнал сохраняется в localStorage');
+  logsCb.checked = false;
+  logsCb.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.equal(w.localStorage.getItem('ezhLogsEnabled'), 'false', 'выключение логов сохраняется');
+  w.eval("console.error('ezh-smoke-hidden-line')");
+  await sleep(50);
+  assert.ok(!(w.document.getElementById('settingsLogsView').textContent || '').includes('ezh-smoke-hidden-line'),
+    'при выключенных логах ошибки не записываются');
+  logsCb.checked = true;
+  logsCb.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.equal(w.localStorage.getItem('ezhLogsEnabled'), 'true', 'логи снова включаются');
+
+  // Копирование журнала (в jsdom нет clipboard API — подменяем writeText).
+  if (typeof w.HTMLElement.prototype.animate !== 'function') {
+    // jsdom не реализует Web Animations API, а тост копирования вызывает animate().
+    w.HTMLElement.prototype.animate = () => ({ onfinish: null });
+  }
+  w.eval("window._copiedLogs = ''; Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText: (text) => { window._copiedLogs = text; return Promise.resolve(); } } });");
+  const copiedOk = await w.eval('window.ezhCopyLogs()');
+  assert.equal(copiedOk, true, 'журнал копируется в буфер обмена');
+  const copiedLogs = w.eval('window._copiedLogs');
+  assert.match(copiedLogs, /ezh-smoke-log-line/, 'в скопированном тексте есть запись');
+  assert.match(copiedLogs, /0\.1\.245/, 'в скопированном тексте есть версия');
+  w.eval('window.ezhClearLogs()');
+  assert.equal((w.document.getElementById('settingsLogsView').textContent || '').trim(), 'Журнал пуст.',
+    'очистка журнала работает');
+
+  // --- Люди: одна колонка по умолчанию, без раскрывающихся пар препода ---
+  w.eval("switchMobileTab('people')");
+  await until(() => w.document.querySelector('.teacher-wrapper .teacher-pair-card')
+    && w.document.querySelector('.friend-wrapper .friend-col'), 'календарей преподавателя и друга');
+  assert.equal(w.document.body.getAttribute('data-schedule-cols'), '1', 'по умолчанию одна колонка');
+  assert.equal(w.document.querySelectorAll('.teacher-wrapper .teacher-col').length, 7, 'календарь препода на 7 дней');
+  assert.equal(w.document.querySelectorAll('.teacher-wrapper .teacher-pair-details, .teacher-wrapper .teacher-pair-toggle').length, 0,
+    'раскрывающихся подробностей пар у преподавателя нет');
+  assert.ok(!w.document.querySelector('.teacher-wrapper .teacher-pair-card').getAttribute('onclick'),
+    'карточка пары препода не кликабельна');
+  assert.ok((w.document.querySelector('.teacher-wrapper .teacher-pair-lesson').textContent || '').includes('Практикум по математике'),
+    'предмет пары препода виден сразу');
+  assert.ok((w.document.querySelector('.teacher-wrapper .teacher-pair-groups').textContent || '').includes(GROUP),
+    'группы пары препода видны сразу');
+  assert.ok((w.document.querySelector('.teacher-wrapper .teacher-pair-location').textContent || '').includes('Б-202'),
+    'аудитория пары препода видна сразу');
+  assert.equal(w.document.querySelectorAll('.friend-wrapper .friend-col').length, 7, 'календарь друга на 7 дней');
+
+  // Две колонки: тот же переключатель из настроек.
+  w.eval('openSettingsModal()');
+  const colsCb = w.document.getElementById('settingsToggleTwoCols');
+  colsCb.checked = true;
+  colsCb.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.equal(w.document.body.getAttribute('data-schedule-cols'), '2', 'тумблер включает две колонки');
+  w.eval("switchMobileTab('people')");
+
+  // CSS: две колонки у друзей/преподавателей только по data-schedule-cols="2", на весь экран в «Людях».
+  const cssText = await (await fetch(`${base}/static/css/mobile.css`)).text();
+  assert.match(cssText, /body\[data-schedule-cols="2"\] \.friend-wrapper \.calendar-grid,\s*body\[data-schedule-cols="2"\] \.teacher-wrapper \.calendar-grid\s*\{[^}]*repeat\(2/,
+    'двухколоночный режим у друзей и преподавателей');
+  assert.match(cssText, /body\[data-mobile-tab="people"\]\[data-schedule-cols="2"\] #teachersCalendarsContainer/,
+    'в «Людях» две колонки растянуты на всю ширину');
+  assert.match(cssText, /body\[data-schedule-cols="2"\] #dayViewContent \.day-pairs-grid\s*\{[^}]*repeat\(2/,
+    'в «Дне» две колонки по тумблеру');
+
+  // --- День: карточки пар в сетке, две колонки по тумблеру ---
+  w.eval('expandedDayDateStr = getLocalDateStr(new Date())');
+  w.eval("switchMobileTab('day')");
+  await until(() => w.document.querySelectorAll('#dayViewContent .day-pairs-grid > .schedule-item').length > 0,
+    'пары в «Дне» обёрнуты в сетку колонок');
+  assert.equal(w.document.querySelectorAll('#dayViewContent .day-pairs-grid > .schedule-item').length, 1,
+    'сегодня в заглушке одна пара');
+  assert.equal(w.document.body.getAttribute('data-schedule-cols'), '2', 'в «Дне» действует тумблер двух колонок');
+
+  // --- Поиск: инлайн по паре (преподаватель) ---
+  w.eval("switchMobileTab('schedule')");
+  w.eval('openInlineSearch()');
+  const inlineInput = w.document.getElementById('globalSearchInput');
+  inlineInput.value = 'Иванов';
+  inlineInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+  await until(() => {
+    const d = w.document.getElementById('globalSearchResults');
+    return d && d.style.display === 'block' && d.querySelector('.search-pop-item[data-date]');
+  }, 'инлайн-результатов поиска по преподавателю');
+  const pop = w.document.getElementById('globalSearchResults');
+  assert.ok(pop.querySelector('.search-pop-section').textContent.includes('Пары'), 'инлайн-выдача содержит секцию «Пары»');
+  assert.ok(pop.querySelector('.search-pop-title').textContent.includes('Математический анализ'),
+    'инлайн-выдача нашла пару по преподавателю');
+  assert.ok(pop.querySelector('mark'), 'найденное слово подсвечено');
+
+  // Клик по инлайн-результату переходит к дате пары.
+  w.eval('changeWeek(1)');
+  const inlineDate = pop.querySelector('.search-pop-item[data-date]').dataset.date;
+  pop.querySelector('.search-pop-item[data-date]').dispatchEvent(
+    new w.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  assert.equal(w.eval('expandedDayDateStr'), inlineDate, 'клик по инлайн-результату открывает дату пары');
+
+  // --- Поиск в модалке: пары + заметки + подсветка ---
+  await w.eval("runSearch('Иванов')");
+  await until(() => w.document.querySelector('#searchResults .search-result-card.search-result-pair'),
+    'результата поиска по паре в модалке');
+  const pairCard = w.document.querySelector('#searchResults .search-result-card.search-result-pair');
+  assert.ok(pairCard.textContent.includes('Математический анализ'), 'карточка пары: название');
+  assert.ok(pairCard.textContent.includes('Иванов'), 'карточка пары: преподаватель');
+  assert.ok(pairCard.textContent.includes('А-101'), 'карточка пары: аудитория');
+  assert.ok(pairCard.querySelector('mark'), 'в карточке пары подсвечен запрос');
+  assert.equal(w.document.querySelectorAll('#searchResults .search-result-card.search-result-pair').length, 1,
+    'одинаковые пары разных дней не дублируются');
+
+  await w.eval("runSearch('тетради')");
+  await until(() => {
+    const card = w.document.querySelector('#searchResults .search-result-note');
+    return card && card.textContent.includes('тетради');
+  }, 'результата поиска по заметке');
+  const noteCard = w.document.querySelector('#searchResults .search-result-card.search-result-note');
+  assert.ok(noteCard.textContent.includes('Купить интегральные тетради по матанализу'), 'карточка заметки: текст');
+  assert.ok(noteCard.textContent.includes('Важная'), 'карточка заметки: статус');
+  assert.equal(w.document.querySelectorAll('#searchResults .search-result-pair').length, 0,
+    'по слову из заметки пары не найдены');
+
+  // Клик по карточке заметки в модалке переходит к дате заметки.
+  w.eval('changeWeek(1)');
+  const noteDate = noteCard.getAttribute('onclick').match(/'([^']+)'/)[1];
+  noteCard.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(w.eval('expandedDayDateStr'), noteDate, 'клик по заметке открывает её дату');
+
+  w.__closed = true;
+  w.eval('for (let i = 1; i < 20000; i++) { clearTimeout(i); clearInterval(i); }');
+  await sleep(200);
+});

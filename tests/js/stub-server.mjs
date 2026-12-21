@@ -90,6 +90,8 @@ let nextFriendId = 1;
 let nextTeacherId = 1;
 const friends = [];
 const tracked = [];
+const tasks = [];
+let nextTaskId = 1;
 
 function sendJson(res, status, body, headers = {}) {
   const payload = JSON.stringify(body);
@@ -135,7 +137,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    if (p === '/api/health') return sendJson(res, 200, { ok: true, version: '0.8' });
+    if (p === '/api/health') return sendJson(res, 200, { ok: true, version: '0.1.245' });
 
     if (p === '/api/groups') return sendJson(res, 200, GROUPS);
 
@@ -143,9 +145,59 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { success: true });
     }
 
-    if (p === '/api/tasks' && req.method === 'GET') return sendJson(res, 200, []);
-    if (p === '/api/tasks' && req.method === 'POST') return sendJson(res, 200, { id: 1 });
-    if (p === '/api/task_dates') return sendJson(res, 200, []);
+    if (p === '/api/tasks' && req.method === 'GET') {
+      const start = url.searchParams.get('start');
+      const end = url.searchParams.get('end');
+      const list = tasks.filter((t) => (!start || t.date >= start) && (!end || t.date <= end));
+      return sendJson(res, 200, list);
+    }
+    if (p === '/api/tasks' && req.method === 'POST') {
+      const data = await readJson(req);
+      const task = {
+        id: nextTaskId,
+        date: String(data.date || ''),
+        text: String(data.text || ''),
+        status: String(data.status || 'green'),
+      };
+      nextTaskId += 1;
+      tasks.push(task);
+      return sendJson(res, 200, { id: task.id });
+    }
+    if (p === '/api/task_dates') return sendJson(res, 200, [...new Set(tasks.map((t) => t.date))]);
+
+    if (p === '/api/search' && req.method === 'GET') {
+      const q = (url.searchParams.get('q') || '').trim();
+      if (q.length < 2) return sendJson(res, 200, { tasks: [], events: [], pairs: [], count: 0 });
+      const low = q.toLowerCase();
+      const foundTasks = tasks.filter((t) => t.text.toLowerCase().includes(low)).slice(0, 50);
+      const group = (url.searchParams.get('group') || '').trim();
+      let pairs = [];
+      if (group && GROUPS.includes(group)) {
+        const byKey = new Map();
+        for (const item of schedule()) {
+          const hay = [item.lesson, item.teacher, item.location, item.type_name].join('\n').toLowerCase();
+          if (!hay.includes(low)) continue;
+          const key = [item.lesson, item.time_range, item.type_name, item.teacher, item.location].join('|');
+          if (!byKey.has(key)) {
+            byKey.set(key, {
+              date: item.date,
+              time_range: item.time_range,
+              lesson: item.lesson,
+              type_name: item.type_name,
+              teacher: item.teacher,
+              location: item.location,
+            });
+          }
+        }
+        pairs = [...byKey.values()].slice(0, 50);
+      }
+      return sendJson(res, 200, {
+        tasks: foundTasks,
+        events: [],
+        pairs,
+        count: foundTasks.length + pairs.length,
+      });
+    }
 
     if (p === '/api/friends' && req.method === 'GET') return sendJson(res, 200, friends);
     if (p === '/api/friends' && req.method === 'POST') {

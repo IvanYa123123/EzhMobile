@@ -36,12 +36,25 @@
     #dayViewContent { padding-bottom: 20px; }
     #dayViewContent .schedule-item { border-radius: 10px; }
     #dayViewContent .schedule-item-title { font-size: 15px; }
+    /* Пары и события во вкладке «День»: одна колонка или две (по переключателю). */
+    #dayViewContent .day-pairs-grid { display: grid; grid-template-columns: 1fr; gap: 8px; margin-bottom: 4px; }
+    #dayViewContent .day-pairs-grid > .schedule-item { margin-bottom: 0 !important; min-width: 0; }
+    body[data-schedule-cols="2"] #dayViewContent .day-pairs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
-    /* Друзья и Преподы */
+    /* Друзья и Преподы: как и «Расписание», по умолчанию — одна колонка на всю ширину.
+       Две колонки включаются тем же переключателем «Расписание в 2 колонки». */
     .friend-wrapper, .teacher-wrapper { border-radius: 12px; padding: 8px; margin-bottom: 10px; }
-    .friend-wrapper .calendar-grid, .teacher-wrapper .calendar-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 6px !important; }
-    .friend-col:nth-child(7), .teacher-col:nth-child(7) { grid-column: span 2; }
     .friend-col, .teacher-col { min-height: auto !important; border-radius: 8px; padding: 8px; }
+    body[data-schedule-cols="2"] .friend-wrapper .calendar-grid,
+    body[data-schedule-cols="2"] .teacher-wrapper .calendar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 6px !important; }
+    body[data-schedule-cols="2"] .friend-col:nth-child(7),
+    body[data-schedule-cols="2"] .teacher-col:nth-child(7) { grid-column: span 2; }
+    /* В «Людях» режим двух колонок растягивается на весь экран. */
+    body[data-mobile-tab="people"][data-schedule-cols="2"] .container-fluid { padding-left: 0 !important; padding-right: 0 !important; }
+    body[data-mobile-tab="people"][data-schedule-cols="2"] #teachersCalendarsContainer,
+    body[data-mobile-tab="people"][data-schedule-cols="2"] #friendsCalendarsContainer { padding-left: 0 !important; padding-right: 0 !important; }
+    body[data-mobile-tab="people"][data-schedule-cols="2"] .friend-wrapper,
+    body[data-mobile-tab="people"][data-schedule-cols="2"] .teacher-wrapper { padding-left: 0 !important; padding-right: 0 !important; }
 
     /* ВИДЖЕТЫ */
     .sidebar-column { display: none; }

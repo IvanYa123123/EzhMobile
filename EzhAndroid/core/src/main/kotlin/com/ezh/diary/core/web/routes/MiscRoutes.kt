@@ -13,6 +13,7 @@ import com.ezh.diary.core.web.respondError
 import com.ezh.diary.core.web.respondJson
 import com.ezh.diary.core.web.text
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
@@ -23,6 +24,12 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 
 fun Route.miscRoutes(deps: ApiDeps) {
     get("/api/search") {
@@ -32,6 +39,7 @@ fun Route.miscRoutes(deps: ApiDeps) {
             return@get call.respondJson(jsonObj(
                 "tasks" to JsonArray(emptyList()),
                 "events" to JsonArray(emptyList()),
+                "pairs" to JsonArray(emptyList()),
                 "count" to JsonPrimitive(0),
             ))
         }
@@ -39,10 +47,12 @@ fun Route.miscRoutes(deps: ApiDeps) {
         val like = "%$q%"
         val tasks = deps.tasks.search(like)
         val events = deps.customSchedule.search(like)
+        val pairs = searchSchedulePairs(deps, call, q)
         call.respondJson(jsonObj(
             "tasks" to JsonArray(tasks.map { it.toSearchJson() }),
             "events" to JsonArray(events.map { it.toSearchJson() }),
-            "count" to JsonPrimitive(tasks.size + events.size),
+            "pairs" to JsonArray(pairs.map { it.toSearchJson() }),
+            "count" to JsonPrimitive(tasks.size + events.size + pairs.size),
         ))
     }
 
@@ -248,3 +258,73 @@ fun CustomLesson.toJson() = jsonObj(
     "recurrence" to JsonPrimitive(recurrence),
     "exceptions" to JsonPrimitive(exceptions.ifEmpty { "[]" }),
 )
+
+/**
+ * Поиск по сохранённому расписанию группы: ищет по названию пары,
+ * преподавателю, аудитории и типу занятия. Из повторяющихся пар
+ * (одна и та же пара в разные недели) оставляет ближайшую к сегодняшнему дню
+ * дату, чтобы выдача не состояла из копий одной пары.
+ */
+private data class SearchPair(
+    val date: String,
+    val timeRange: String,
+    val lesson: String,
+    val typeName: String,
+    val teacher: String,
+    val location: String,
+) {
+    fun toSearchJson(): JsonObject = jsonObj(
+        "date" to JsonPrimitive(date),
+        "time_range" to JsonPrimitive(timeRange),
+        "lesson" to JsonPrimitive(lesson),
+        "type_name" to JsonPrimitive(typeName),
+        "teacher" to JsonPrimitive(teacher),
+        "location" to JsonPrimitive(location),
+    )
+}
+
+private fun JsonObject.strValue(key: String): String =
+    (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+private fun searchSchedulePairs(deps: ApiDeps, call: ApplicationCall, q: String): List<SearchPair> {
+    val groupRaw = call.request.queryParameters["group"]?.trim().orEmpty()
+    if (groupRaw.isEmpty()) return emptyList()
+    val group = try {
+        Validation.group(groupRaw)
+    } catch (e: IllegalArgumentException) {
+        return emptyList()
+    }
+    val subgroup = Validation.subgroup(call.request.queryParameters["subgroup"])
+    val cached = deps.scheduleCache.read(deps.files.scheduleCacheFile(group, subgroup)) ?: return emptyList()
+    val today = Instant.ofEpochMilli(deps.clock()).atZone(ZoneId.systemDefault()).toLocalDate()
+    val needle = q.lowercase()
+    val byKey = LinkedHashMap<String, SearchPair>()
+    for (item in cached) {
+        val lesson = item.strValue("lesson")
+        val teacher = item.strValue("teacher")
+        val location = item.strValue("location")
+        val typeName = item.strValue("type_name")
+        val timeRange = item.strValue("time_range")
+        val date = item.strValue("date")
+        if (date.isEmpty()) continue
+        val matches = listOf(lesson, teacher, location, typeName).any { it.lowercase().contains(needle) }
+        if (!matches) continue
+        val key = listOf(lesson, timeRange, typeName, teacher, location).joinToString("\u0001")
+        val candidate = SearchPair(date, timeRange, lesson, typeName, teacher, location)
+        val prev = byKey[key]
+        if (prev == null || dateCloser(date, prev.date, today)) byKey[key] = candidate
+    }
+    return byKey.values.sortedWith(compareBy({ it.date }, { it.timeRange })).take(50)
+}
+
+private fun dateCloser(a: String, b: String, today: LocalDate): Boolean {
+    val da = try { LocalDate.parse(a) } catch (e: Exception) { null } ?: return false
+    val db = try { LocalDate.parse(b) } catch (e: Exception) { null } ?: return true
+    val distA = abs(ChronoUnit.DAYS.between(today, da))
+    val distB = abs(ChronoUnit.DAYS.between(today, db))
+    if (distA != distB) return distA < distB
+    val aFuture = !da.isBefore(today)
+    val bFuture = !db.isBefore(today)
+    if (aFuture != bFuture) return aFuture
+    return da.isBefore(db)
+}

@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const MODULES = [
-  'state', 'utils', 'ui', 'api', 'weeks', 'mini-calendar', 'calendar-cards',
+  'state', 'utils', 'logs', 'ui', 'api', 'weeks', 'mini-calendar', 'calendar-cards',
   'calendar-day', 'calendar', 'navigation', 'status', 'tasks', 'friends',
   'custom-schedule', 'widgets-stats', 'widgets-labs', 'lab-items', 'widgets',
   'settings', 'teachers', 'search', 'autocomplete', 'notifications',

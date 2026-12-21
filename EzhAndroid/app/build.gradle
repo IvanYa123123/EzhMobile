@@ -18,7 +18,7 @@ plugins {
 }
 
 // versionName берётся из assets/VERSION (файл кладётся в APK как есть).
-def ezhVersionName = '0.8'
+def ezhVersionName = '0.1'
 def versionFile = file('src/main/assets/VERSION')
 if (versionFile.exists()) {
     def raw = versionFile.text.trim()
@@ -44,7 +44,8 @@ android {
         minSdk 26
         targetSdk 34
         versionCode ezhVersionCode
-        versionName ezhVersionName
+        // Пользовательская версия вида «0.1.<номер сборки CI>».
+        versionName "${ezhVersionName}.${ezhVersionCode}"
         // В APK попадают переводы только этих языков: библиотеки тянут
         // десятки локалей в resources.arsc, хотя приложение русское.
         resourceConfigurations += ['ru', 'en']
@@ -63,7 +64,6 @@ android {
 
     buildTypes {
         debug {
-            versionNameSuffix '-debug'
         }
         release {
             minifyEnabled false

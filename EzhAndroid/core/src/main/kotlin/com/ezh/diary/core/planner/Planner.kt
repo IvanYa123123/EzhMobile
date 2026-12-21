@@ -2,6 +2,13 @@ package com.ezh.diary.core.planner
 
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -21,6 +28,11 @@ data class PlannerResult(val schedule: List<JsonObject>, val exhausted: Boolean)
  *  • при экстраполяции отбрасываются даты вне сезона и праздники/январь/лето;
  *  • общий бюджет загрузки 22 секунды, резерв 8 — при нехватке времени
  *    возвращается exhausted = true.
+ *
+ * Недели качаются параллельно, но не больше [MAX_PARALLEL_WEEKS] запросов сразу.
+ * Раньше недели запрашивались строго по очереди, и на мобильной сети 25 недель
+ * не укладывались в бюджет 22 − 8 = 14 секунд: загрузка обрывалась на 14–18-й
+ * неделе, а январь с экзаменами (недели 20–21) не попадал в расписание.
  */
 class Planner(
     private val api: ScheduleApi,
@@ -39,11 +51,24 @@ class Planner(
         8 to "20:40 - 22:10",
     )
 
+    /**
+     * Названия типов занятий. Типы 0–3 — прежний контракт planner.py.
+     * Типы 4–7 подтверждены справочником сайта schedule.sevsu.ru (бандл
+     * `/dist/9c71ef930a8e67d95dbe.js`):
+     * `["Л","ЛЗ","ПЗ","Зачет","Зачет дифференцированный",
+     *   "Консультация перед экзаменом","Экзамен","ВУД"]`.
+     * Для type_name берём подписи, которые сайт показывает в интерфейсе:
+     * 4 → «Диф. зачет», 5 → «Консультация», 6 → «Экзамен», 7 → «ВУД».
+     */
     val typeMap: Map<Int, String> = mapOf(
         0 to "Лекция",
         1 to "ЛЗ",
         2 to "ПЗ",
         3 to "Экзамен/Зачет",
+        4 to "Диф. зачет",
+        5 to "Консультация",
+        6 to "Экзамен",
+        7 to "ВУД",
     )
 
     private val holidays: Set<Pair<Int, Int>> = buildSet {
@@ -156,21 +181,65 @@ class Planner(
     )
 
     private fun fetchWeeks(groupVariant: String, maxWeeks: Int, budgetSeconds: Double): WeeksResult {
+        if (maxWeeks <= 0) return WeeksResult(emptyMap(), false)
         val start = nowNanos()
-        val result = LinkedHashMap<Int, List<JsonObject>>()
+        val result = ConcurrentHashMap<Int, List<JsonObject>>()
         var exhausted = false
-        for (week in 1..maxWeeks) {
-            val elapsed = (nowNanos() - start) / 1e9
-            if (elapsed + RESERVE_SECONDS > budgetSeconds) {
-                exhausted = true
-                break
-            }
-            result[week] = api.week(groupVariant, week)
+        val workers = minOf(MAX_PARALLEL_WEEKS, maxWeeks)
+        val pool = Executors.newFixedThreadPool(workers) { runnable ->
+            Thread(runnable, "ezh-planner-week").apply { isDaemon = true }
         }
-        return WeeksResult(result, exhausted)
+        val submitted = ArrayList<Future<*>>(maxWeeks)
+        try {
+            for (week in 1..maxWeeks) {
+                val elapsed = (nowNanos() - start) / 1e9
+                if (elapsed + RESERVE_SECONDS > budgetSeconds) {
+                    exhausted = true
+                    break
+                }
+                val requestedWeek = week
+                submitted += pool.submit {
+                    result[requestedWeek] = api.week(groupVariant, requestedWeek)
+                }
+            }
+            pool.shutdown()
+
+            // Постановка задач в пул занимает микросекунды, поэтому ожидание
+            // отсчитываем от реального времени: даже если часы бюджета
+            // виртуальные/сбились, зависшая неделя не держит запрос дольше
+            // budgetSeconds − RESERVE_SECONDS.
+            val waitBudgetSeconds = (budgetSeconds - RESERVE_SECONDS).coerceAtLeast(0.0)
+            val deadline = System.nanoTime() + (waitBudgetSeconds * 1_000_000_000.0).toLong()
+            for (future in submitted) {
+                if (result.size >= submitted.size) break
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0L) break
+                try {
+                    future.get(remaining, TimeUnit.NANOSECONDS)
+                } catch (e: TimeoutException) {
+                    break
+                } catch (e: ExecutionException) {
+                    // Ошибка одной недели не роняет весь семестр: её результат
+                    // останется пустым, exhausted ниже станет true.
+                } catch (e: CancellationException) {
+                    // Продолжаем ждать остальные недели.
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+            if (result.size < submitted.size) exhausted = true
+        } finally {
+            pool.shutdownNow()
+        }
+        // Снимок на момент возврата: прерванные воркеры после shutdownNow
+        // могут дописать result уже после выхода из fetchWeeks.
+        return WeeksResult(result.toSortedMap(), exhausted)
     }
 
     companion object {
+        /** Сколько недель запрашивается у сайта одновременно. */
+        private const val MAX_PARALLEL_WEEKS = 6
         private const val RESERVE_SECONDS = 8.0
         private val LENIENT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-M-d")
     }
